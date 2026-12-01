@@ -1,13 +1,10 @@
 import { isNullOrUndefined, NumberFormatOptions, Internationalization, DateFormatOptions, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { ZipArchive, ZipArchiveItem } from '@syncfusion/ej2-compression';
-import { LineWidget, ElementBox, BodyWidget, ParagraphWidget, TextElementBox, TableRowWidget, TableCellWidget, TableWidget, ListTextElementBox, ImageElementBox } from '../viewer/page';
-import { WCharacterFormat, WCellFormat, TextPosition, TextSearchResults, WList, WAbstractList, Revision, CommentElementBox, CharacterFormatProperties, ParagraphFormatProperties } from '../index';
+import { TextPosition, TextSearchResults, CharacterFormatProperties, ParagraphFormatProperties, Revision } from '../index';
 import { HighlightColor, TextFormFieldType, CheckBoxSizeType, RevisionType, CollaborativeEditingAction, BaselineAlignment, Underline, Strikethrough, BiDirectionalOverride, BreakClearType, LineStyle, TextAlignment, LineSpacingType, OutlineLevel, VerticalAlignment, FontHintType } from '../../base/types';
-import { Widget, FieldElementBox, CommentCharacterElementBox } from '../viewer/page';
-import { Dictionary, MentionDataEditInfo } from '../..';
-import { WBorder, WBorders, WParagraphFormat } from '../format';
-import { boldProperty, italicProperty, fontSizeProperty, fontFamilyProperty, underlineProperty, underlineColorProperty, fontHintTypeProperty, strikethroughProperty, baselineAlignmentProperty, highlightColorProperty, fontColorProperty, styleNameProperty, bidiProperty, bdoProperty, boldBidiProperty, italicBidiProperty, fontSizeBidiProperty, fontFamilyBidiProperty, allCapsProperty, localeIdBidiProperty, localeIdProperty, complexScriptProperty, fontFamilyAsciiProperty, characterSpacingProperty, scalingProperty, hiddenProperty, specVanishProperty, fontFamilyFarEastProperty, fontFamilyNonFarEastProperty, bordersProperty, leftIndentProperty, rightIndentProperty, firstLineIndentProperty, textAlignmentProperty, beforeSpacingProperty, afterSpacingProperty, spaceBeforeAutoProperty, spaceAfterAutoProperty, lineSpacingProperty, lineSpacingTypeProperty, outlineLevelProperty, keepLinesTogetherProperty, keepWithNextProperty, contextualSpacingProperty, widowControlProperty, topProperty, leftProperty, rightProperty, bottomProperty, horizontalProperty, verticalProperty, colorProperty, hasNoneStyleProperty, lineStyleProperty, lineWidthProperty, shadowProperty, spaceProperty, inlinesProperty, characterFormatProperty, textProperty, fieldTypeProperty, hasFieldEndProperty, localeIdFarEastProperty, ligatureProperty } from '../../index';
+import { boldProperty, italicProperty, fontSizeProperty, fontFamilyProperty, underlineProperty, underlineColorProperty, fontHintTypeProperty, strikethroughProperty, baselineAlignmentProperty, highlightColorProperty, fontColorProperty, styleNameProperty, bidiProperty, bdoProperty, boldBidiProperty, italicBidiProperty, fontSizeBidiProperty, fontFamilyBidiProperty, allCapsProperty, localeIdBidiProperty, localeIdProperty, complexScriptProperty, fontFamilyAsciiProperty, characterSpacingProperty, scalingProperty, hiddenProperty, specVanishProperty, isKernFontProperty, kernProperty, fontFamilyFarEastProperty, fontFamilyNonFarEastProperty, bordersProperty, leftIndentProperty, rightIndentProperty, firstLineIndentProperty, textAlignmentProperty, beforeSpacingProperty, afterSpacingProperty, spaceBeforeAutoProperty, spaceAfterAutoProperty, lineSpacingProperty, lineSpacingTypeProperty, outlineLevelProperty, keepLinesTogetherProperty, keepWithNextProperty, contextualSpacingProperty, widowControlProperty, topProperty, leftProperty, rightProperty, bottomProperty, horizontalProperty, verticalProperty, colorProperty, hasNoneStyleProperty, lineStyleProperty, lineWidthProperty, shadowProperty, spaceProperty, inlinesProperty, characterFormatProperty, textProperty, fieldTypeProperty, hasFieldEndProperty, localeIdFarEastProperty, ligatureProperty } from '../../index';
 import { FieldSettingsModel } from '@syncfusion/ej2-navigations';
+import { WList, FieldElementBox, CommentCharacterElementBox, WBorder, TableRowWidget, Widget, TableWidget, WCellFormat, Point, Dictionary, ParagraphWidget, TextElementBox, ElementBox, WCharacterFormat, WParagraphFormat, BodyWidget, MentionDataEditInfo, CommentElementBox, WBorders, WAbstractList, ImageElementBox, ListTextElementBox, LineWidget, TableCellWidget } from '@syncfusion/ej2-docx-renderer';
 
 /**
  * @private
@@ -1040,6 +1037,12 @@ export class HelperMethods {
         if (format.hasValue('specVanish')) {
             characterFormat[specVanishProperty[keywordIndex]] = isWriteAllValues ? format.specVanish : isInline ? HelperMethods.getBoolInfo(format.specVanish, keywordIndex) : format.getValue('specVanish');
         }
+        if (format.hasValue('kern')) {
+            characterFormat[kernProperty[keywordIndex]] = isWriteAllValues ? format.kern : isInline ? this.toWriteInline(format, 'kern') : format.getValue('kern');
+        }
+        if (format.hasValue('isKernFont')) {
+            characterFormat[isKernFontProperty[keywordIndex]] = isWriteAllValues ? format.isKernFont : isInline ? HelperMethods.getBoolInfo(format.isKernFont, keywordIndex) : format.getValue('isKernFont');
+        }
         characterFormat[fontFamilyAsciiProperty[keywordIndex]] = isWriteAllValues? format.fontFamilyAscii :isInline ? this.toWriteInline(format, 'fontFamilyAscii') : format.getValue('fontFamilyAscii');
         characterFormat[fontFamilyNonFarEastProperty[keywordIndex]] = isWriteAllValues? format.fontFamilyNonFarEast :isInline ? this.toWriteInline(format, 'fontFamilyNonFarEast') : format.getValue('fontFamilyNonFarEast');
         characterFormat[fontFamilyFarEastProperty[keywordIndex]] = isWriteAllValues? format.fontFamilyFarEast :isInline ? this.toWriteInline(format, 'fontFamilyFarEast') : format.getValue('fontFamilyFarEast');
@@ -1529,7 +1532,7 @@ export class HelperMethods {
             lineChildren.splice(lineChildren.indexOf(element)+1, 0, textBox);
             if (element.revisionLength > 0) {
                 for (let i: number = 0; i < element.revisionLength; i++) {
-                    const currentRevision: Revision = element.getRevision(i);
+                    const currentRevision: Revision = element.getRevision(i) as Revision;
                     textBox.addRevision(currentRevision);
                 }
             }
@@ -1610,44 +1613,6 @@ export class HelperMethods {
                 }
             }
         }
-    }
-}
-/**
- * @private
- */
-export class Point {
-    private xIn: number = 0;
-    private yIn: number = 0;
-
-    public get x(): number {
-        return this.xIn;
-    }
-    public set x(value: number) {
-        this.xIn = value;
-    }
-    public get y(): number {
-        return this.yIn;
-    }
-    public set y(value: number) {
-        this.yIn = value;
-    }
-
-    public constructor(xPosition: number, yPosition: number) {
-        this.xIn = xPosition;
-        this.yIn = yPosition;
-    }
-    public copy(point: Point): void {
-        this.xIn = point.xIn;
-        this.yIn = point.yIn;
-    }
-    /**
-     * Destroys the internal objects maintained.
-     *
-     * @returns {void}
-     */
-    public destroy(): void {
-        this.xIn = undefined;
-        this.yIn = undefined;
     }
 }
 /**
@@ -2145,13 +2110,6 @@ export interface ImageFormatInfo {
     metaFileImageString: string
 }
 
-/**
- * @private
- */
-export interface PositionInfo {
-    startPosition: TextPosition
-    endPosition: TextPosition
-}
 /**
  * @private
  */

@@ -1,15 +1,18 @@
 /* eslint-disable */
 import { createElement, L10n, classList, isNullOrUndefined, Browser, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { DocumentEditor } from '../../document-editor';
-import { CommentElementBox, CommentCharacterElementBox, ElementBox, CommentEditInfo } from '../../implementation/viewer/page';
+import {
+    CommentCharacterElementBox, CommentEditInfo, CommentElementBox, Dictionary, ElementBox,
+} from '@syncfusion/ej2-docx-renderer';
 import { DropDownButton, ItemModel, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { Button } from '@syncfusion/ej2-buttons';
 import { Toolbar, TabItemModel, Tab, SelectEventArgs } from '@syncfusion/ej2-navigations';
 import { DialogUtility, Dialog, createSpinner } from '@syncfusion/ej2-popups';
-import { Dictionary, ReviewTabType, CommentDeleteEventArgs, CommentActionEventArgs, beforeCommentActionEvent, commentEndEvent, commentBeginEvent, commentDeleteEvent } from '../../base/index';
-import { HelperMethods } from '../editor/editor-helper';
+import { ReviewTabType, CommentDeleteEventArgs, CommentActionEventArgs, commentBeginEvent, commentEndEvent, commentDeleteEvent, beforeCommentActionEvent } from '../../base/index';
+
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { FieldSettingsModel, Mention, SelectEventArgs as MentionSelectEventArgs } from '@syncfusion/ej2-dropdowns';
+import { HelperMethods } from '../index';
 
 /**
  * @private
@@ -92,13 +95,13 @@ export class CommentReviewPane {
                     this.owner.notify('reviewPane', { comment: this.isCommentTabVisible, changes: true });
                     this.reviewTab.select(1);
                 } else {
-                    if (this.owner.documentHelper.comments.length != 0) {
+                    if (this.owner.docxRenderer.comments.length != 0) {
                         this.owner.trackChangesPane.isChangesTabVisible = false;
                         this.owner.notify('reviewPane', { comment: true, changes: this.owner.trackChangesPane.isChangesTabVisible, isUserClosed: false });
                         this.reviewTab.select(0);
                     }
                 }
-                this.owner.trackChangesPane.enableButtons = !this.owner.isReadOnly && !this.owner.documentHelper.isDocumentProtected;
+                this.owner.trackChangesPane.enableButtons = !this.owner.isReadOnly && !this.owner.docxRenderer.isDocumentProtected;
                 this.owner.trackChangesPane.updateTrackChanges(show);
                 this.commentPane.updateCommentStatus();
             }
@@ -414,7 +417,7 @@ export class CommentReviewPane {
         const keys: CommentElementBox[] = this.commentPane.comments.keys;
         for (let i: number = 0; i < keys.length; i++) {
             const commentView: CommentView = this.commentPane.comments.get(keys[i]);
-            if (this.owner.isReadOnly || this.owner.documentHelper.protectionType === "ReadOnly" || this.owner.documentHelper.protectionType === "FormFieldsOnly") {
+            if (this.owner.isReadOnly || this.owner.docxRenderer.protectionType === "ReadOnly" || this.owner.docxRenderer.protectionType === "FormFieldsOnly") {
                 if(!isNullOrUndefined(commentView.replyViewTextBox)) {
                     commentView.replyViewTextBox.style.display = 'none';
                 }
@@ -446,7 +449,7 @@ export class CommentReviewPane {
             const elements: NodeListOf<Element> = this.toolbar.element.querySelectorAll('.' + 'e-de-cmt-tbr');
             this.toolbar.enableItems(elements[0].parentElement.parentElement, enable);
             if (enable && this.owner && this.owner.viewer) {
-                enable = !(this.owner.documentHelper.comments.length === 0);
+                enable = !(this.owner.docxRenderer.comments.length === 0);
             }
             this.toolbar.enableItems(elements[1].parentElement.parentElement, enable);
             this.toolbar.enableItems(elements[2].parentElement.parentElement, enable);
@@ -581,11 +584,15 @@ export class CommentPane {
     public isInsertingReply: boolean = false;
 
     public get isEditMode(): boolean {
-        return this.isEditModeInternal;
+        if (this.owner && this.owner.docxRenderer.editorProperties.isCommentEditMode) {
+            return this.owner.docxRenderer.editorProperties.isCommentEditMode;
+        } else {
+            return false;
+        }
     }
 
     public set isEditMode(value: boolean) {
-        this.isEditModeInternal = value;
+        this.owner.docxRenderer.editorProperties.isCommentEditMode = value;
         const keys: CommentElementBox[] = this.comments.keys;
         for (let i: number = 0; i < keys.length; i++) {
             const commentView: CommentView = this.comments.get(keys[i]);
@@ -599,7 +606,7 @@ export class CommentPane {
             this.parentPane.enableDisableToolbarItem();
         }
         if (this.owner) {
-            if (this.isEditModeInternal) {
+            if (this.isEditMode) {
                 this.owner.trigger(commentBeginEvent);
             } else {
                 this.owner.trigger(commentEndEvent);
@@ -665,11 +672,11 @@ export class CommentPane {
         const commentView: CommentView = new CommentView(this.owner, this, comment);
         const commentParent: HTMLElement = commentView.layoutComment(false);
         this.comments.add(comment, commentView);
-        if (this.owner.documentHelper.comments.indexOf(comment) === this.owner.documentHelper.comments.length - 1) {
+        if (this.owner.docxRenderer.comments.indexOf(comment) === this.owner.docxRenderer.comments.length - 1) {
             this.commentPane.appendChild(commentParent);
         } else {
-            const index: number = this.owner.documentHelper.comments.indexOf(comment);
-            const element: HTMLElement = this.comments.get(this.owner.documentHelper.comments[index + 1]).parentElement;
+            const index: number = this.owner.docxRenderer.comments.indexOf(comment);
+            const element: HTMLElement = this.comments.get(this.owner.docxRenderer.comments[index + 1]).parentElement;
             this.commentPane.insertBefore(commentParent, element);
             commentParent.focus();
         }
@@ -706,7 +713,7 @@ export class CommentPane {
                 classList(selectedElement, ['e-de-cmt-selection'], []);
                 if (this.owner.documentEditorSettings.commentSettings &&
                     this.owner.documentEditorSettings.commentSettings.highlightCommentsByAuthor) {
-                    const authorColor: string = this.owner.documentHelper.getAuthorColor(comment.author);
+                    const authorColor: string = this.owner.docxRenderer.getAuthorColor(comment.author);
                     (selectedElement as HTMLElement).style.borderLeftColor = authorColor;
                 }
                 selectedElement.focus();
@@ -714,6 +721,7 @@ export class CommentPane {
             const commentStart: CommentCharacterElementBox = this.getCommentStart(comment);
             if (!commentStart.commentMark) {
                 commentStart.renderCommentMark();
+
             }
             classList(commentStart.commentMark, ['e-de-cmt-mark-selected'], []);
             commentView.showDrawer();
@@ -773,7 +781,7 @@ export class CommentPane {
     }
 
     public updateCommentStatus(): void {
-        if (this.owner.documentHelper.comments.length === 0) {
+        if (this.owner.docxRenderer.comments.length === 0) {
             if (!this.noCommentIndicator.parentElement) {
                 this.commentPane.appendChild(this.noCommentIndicator);
             }
@@ -1007,11 +1015,13 @@ export class CommentView {
         });
         this.textArea.style.borderWidth = '0 0 2px 0';
         this.textArea.setAttribute('placeholder', localObj.getConstant('Type your comment here'));
-        this.editMention = new Mention({
-            dataSource: this.owner.documentEditorSettings.mentionSettings.dataSource,
-            fields: this.owner.documentEditorSettings.mentionSettings.fields,
-            select: this.onSelect.bind(this),
-        });
+        if (!isNullOrUndefined(this.owner.documentEditorSettings.mentionSettings)) {
+            this.editMention = new Mention({
+                dataSource: this.owner.documentEditorSettings.mentionSettings.dataSource,
+                fields: this.owner.documentEditorSettings.mentionSettings.fields,
+                select: this.onSelect.bind(this),
+            });
+        }
         this.textArea.innerHTML = this.comment.text;
         const isMozilla: boolean = Browser.info.name === 'mozilla';
         if (isMozilla) {
@@ -1043,7 +1053,9 @@ export class CommentView {
         this.textAreaContainer.appendChild(this.textArea);
         this.textAreaContainer.appendChild(editRegionFooter);
         this.commentView.appendChild(this.textAreaContainer);
-        this.editMention.appendTo(this.textArea);
+        if (!isNullOrUndefined(this.editMention)) {
+            this.editMention.appendTo(this.textArea);
+        }
     }
 
     private updatePastedText(event: ClipboardEvent, element: HTMLElement): void {
@@ -1083,11 +1095,15 @@ export class CommentView {
     }
 
     private onSelect(e: MentionSelectEventArgs): void {
-        this.owner.documentEditorSettings.mentionSettings.fields
+        let fields: FieldSettingsModel = this.owner.documentEditorSettings.mentionSettings
+            ? this.owner.documentEditorSettings.mentionSettings.fields : undefined;
+        if (isNullOrUndefined(fields) || isNullOrUndefined(e.itemData)) {
+            return;
+        }
         let data: any = {};
         let item: any = e.itemData as any;
-        data.text = item[this.owner.documentEditorSettings.mentionSettings.fields.text]
-        data.value = item[this.owner.documentEditorSettings.mentionSettings.fields.value];
+        data.text = item[fields.text];
+        data.value = item[fields.value];
         this.itemData.push(data);
     }
 
@@ -1127,11 +1143,13 @@ export class CommentView {
         const editRegionFooter: HTMLElement = createElement('div', { styles: 'display:none', className: 'e-de-cmt-action-button' });
         const postButton: HTMLButtonElement = createElement('button', { className: 'e-de-cmt-post-btn e-de-overlay e-btn e-flat', attrs: { type: 'button' } }) as HTMLButtonElement;
         this.replyPostButton = new Button({ cssClass: 'e-btn e-flat e-primary', iconCss: 'e-de-cmt-post', disabled: true }, postButton);
-        this.replyMention= new Mention({
-            dataSource: this.owner.documentEditorSettings.mentionSettings.dataSource,
-            fields: this.owner.documentEditorSettings.mentionSettings.fields,
-            select: this.onSelect.bind(this),
-        });
+        if (!isNullOrUndefined(this.owner.documentEditorSettings.mentionSettings)) {
+            this.replyMention = new Mention({
+                dataSource: this.owner.documentEditorSettings.mentionSettings.dataSource,
+                fields: this.owner.documentEditorSettings.mentionSettings.fields,
+                select: this.onSelect.bind(this),
+            });
+        }
         postButton.addEventListener('click', this.postReply.bind(this));
         postButton.title = localObj.getConstant('Post');
         const cancelButton: HTMLButtonElement = createElement('button', {
@@ -1149,7 +1167,9 @@ export class CommentView {
         this.replyViewContainer.appendChild(this.replyViewTextBox);
         this.replyViewContainer.appendChild(editRegionFooter);
         this.parentElement.appendChild(this.replyViewContainer);
-        this.replyMention.appendTo(this.replyViewTextBox);
+        if (!isNullOrUndefined(this.replyMention)) {
+            this.replyMention.appendTo(this.replyViewTextBox);
+        }
     }
 
     private initResolveOption(localObj: L10n): void {
@@ -1343,13 +1363,13 @@ export class CommentView {
             if (this.comment.isReply) {
                 const parentCommentView: CommentView = this.commentPane.comments.get(this.comment.ownerComment);
                 if (parentCommentView && parentCommentView.parentElement && !parentCommentView.parentElement.classList.contains('e-de-cmt-selection')) {
-                    const authorColor: string = this.owner.documentHelper.getAuthorColor(this.comment.ownerComment.author);
+                    const authorColor: string = this.owner.docxRenderer.getAuthorColor(this.comment.ownerComment.author);
                     (parentCommentView.parentElement as HTMLElement).style.borderLeftColor = authorColor;
                 }
             } else {
                 // For parent comments, apply border to own element
                 if (!this.parentElement.classList.contains('e-de-cmt-selection')) {
-                    const authorColor: string = this.owner.documentHelper.getAuthorColor(this.comment.author);
+                    const authorColor: string = this.owner.docxRenderer.getAuthorColor(this.comment.author);
                     (this.parentElement as HTMLElement).style.borderLeftColor = authorColor;
                 }
             }

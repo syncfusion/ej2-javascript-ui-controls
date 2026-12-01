@@ -112,6 +112,7 @@ export class Ribbon {
                     text: l10n.getConstant('SaveAs'), iconCss: 'e-save e-icons', id: `${id}_Save_As`,
                     items: [
                         { text: l10n.getConstant('ExcelXlsx'), id: `${id}_Xlsx`, iconCss: 'e-xlsx e-icons' },
+                        { text: l10n.getConstant('ExcelXlsb'), id: `${id}_Xlsb`, iconCss: 'e-xlsb e-icons' },
                         { text: l10n.getConstant('ExcelXls'), id: `${id}_Xls`, iconCss: 'e-xls e-icons' },
                         { text: l10n.getConstant('CSV'), id: `${id}_Csv`, iconCss: 'e-csv e-icons' },
                         { text: l10n.getConstant('PDF'), id: `${id}_Pdf`, iconCss: 'e-pdf e-icons' }
@@ -320,6 +321,8 @@ export class Ribbon {
             select: (args: MenuEventArgs): void => {
                 this.formControlSelected(args);
             },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this),
             cssClass: 'e-flat e-formcontrols-ddb'
         });
         this.formControlsDdb.createElement = this.parent.createElement;
@@ -356,7 +359,9 @@ export class Ribbon {
             createPopupOnClick: true,
             enableRtl: this.parent.enableRtl,
             iconCss: 'e-calculation e-icons',
-            cssClass: 'e-flat e-calc-types'
+            cssClass: 'e-flat e-calc-types',
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.calcTypeOptions.select = this.selectCalcOptions.bind(this);
         this.calcTypeOptions.appendTo(typeBtn);
@@ -405,6 +410,8 @@ export class Ribbon {
                     { text: l10n.getConstant('Formats'), id: 'Formats' }],
                 createPopupOnClick: true,
                 enableRtl: this.parent.enableRtl,
+                beforeClose: this.ddbBeforeClose.bind(this),
+                close: this.ddbClose.bind(this),
                 select: (args: MenuEventArgs) => {
                     this.pasteSplitBtn.element.setAttribute('aria-label', l10n.getConstant('Paste') + ' ' + args.item.text);
                     this.parent.notify(paste, { type: args.item.id, isAction: true, isInternal: true });
@@ -669,7 +676,8 @@ export class Ribbon {
             args.element.classList.add('e-disabled');
         }
         if (!this.parent.saveUrl && (args.item.text === l10n.getConstant('ExcelXls') ||
-            args.item.text === l10n.getConstant('CSV') || args.item.text === l10n.getConstant('PDF'))) {
+            args.item.text === l10n.getConstant('ExcelXlsb') || args.item.text === l10n.getConstant('CSV') ||
+            args.item.text === l10n.getConstant('PDF'))) {
             args.element.classList.add('e-disabled');
         }
         if (args.item.text === l10n.getConstant('Print') && !this.parent.allowPrint) {
@@ -713,7 +721,9 @@ export class Ribbon {
             beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
                 this.tBarDdbBeforeOpen(
                     args.element, args.items, (this.parent.serviceLocator.getService(locale) as L10n).getConstant('Chart'));
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         chartThemeDDB.createElement = this.parent.createElement;
         chartThemeDDB.appendTo(chartThemeBtn);
@@ -734,6 +744,8 @@ export class Ribbon {
             items: this.getNumFormatDdbItems(id),
             createPopupOnClick: true,
             enableRtl: this.parent.enableRtl,
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this),
             select: (args: MenuEventArgs): void => {
                 const l10n: L10n = this.parent.serviceLocator.getService(locale);
                 if (args.item.text === l10n.getConstant('Custom')) {
@@ -792,7 +804,9 @@ export class Ribbon {
                 this.parent.notify(setCellFormat, eventArgs);
                 if (!eventArgs.cancel) { this.fontSizeDdb.content = eventArgs.style.fontSize.split('pt')[0]; this.fontSizeDdb.dataBind(); }
                 this.fontSizeDdb.element.setAttribute('aria-label', args.item.text);
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.fontSizeDdb.createElement = this.parent.createElement;
         this.fontSizeDdb.appendTo(
@@ -855,8 +869,10 @@ export class Ribbon {
                 } else {
                     EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
                     chartMenu.destroy();
+                    this.ddbBeforeClose(args);
                 }
-            }
+            },
+            close: this.ddbClose.bind(this)
         });
         chartDdb.createElement = this.parent.createElement;
         chartDdb.appendTo(chartBtn);
@@ -1709,9 +1725,10 @@ export class Ribbon {
                 } else {
                     EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
                     bordersMenu.destroy();
+                    this.ddbBeforeClose(args);
                 }
             },
-            close: (): void => focus(this.bordersDdb.element)
+            close: (): void => { this.ddbClose(); }
         });
         this.bordersDdb.createElement = this.parent.createElement;
         this.bordersDdb.appendTo(this.parent.createElement('button', { id: id + '_borders', attrs: { 'type': 'button' } }));
@@ -1979,7 +1996,9 @@ export class Ribbon {
             beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
                 this.tBarDdbBeforeOpen(
                     args.element, args.items, (this.parent.serviceLocator.getService(locale) as L10n).getConstant(('Font')));
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.fontNameDdb.createElement = this.parent.createElement;
         this.fontNameDdb.appendTo(fontNameBtn);
@@ -2025,6 +2044,14 @@ export class Ribbon {
         return btnObj.element;
     }
     private pendingNoteFocus: boolean = false;
+    private isMouseClose: boolean = false;
+    private ddbBeforeClose(args: { event?: Event }): void {
+        this.isMouseClose = !!args.event && (args.event as MouseEvent).type !== 'keydown';
+    }
+    private ddbClose(): void {
+        if (this.isMouseClose) { this.focusSheet(); }
+        this.isMouseClose = false;
+    }
     private focusSheet(): void {
         getUpdateUsingRaf((): void => {
             if (this.parent && !this.parent.isEdit && !this.parent.element.querySelector('.e-dialog.e-popup-open')) {
@@ -2107,12 +2134,16 @@ export class Ribbon {
                 }
                 this.notesDdb.element.setAttribute('aria-label', args.item.text);
             },
+            beforeClose: this.ddbBeforeClose.bind(this),
             close: (): void => {
                 if (this.pendingNoteFocus) {
                     getUpdateUsingRaf(() => {
                         this.focusActiveCellNote();
                         this.pendingNoteFocus = false;
                     });
+                    this.isMouseClose = false;
+                } else {
+                    this.ddbClose();
                 }
             }
         });
@@ -2171,7 +2202,9 @@ export class Ribbon {
                     break;
                 }
                 this.datavalidationDdb.element.setAttribute('aria-label', args.item.text);
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.datavalidationDdb.createElement = this.parent.createElement;
         this.datavalidationDdb.appendTo(
@@ -2202,7 +2235,9 @@ export class Ribbon {
                 }
                 this.textAlignDdb.element.setAttribute(
                     'aria-label', (l10n.getConstant('HorizontalAlignment') + ' ' + l10n.getConstant('Align' + this.getAlignText(args))));
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.textAlignDdb.createElement = this.parent.createElement;
         this.textAlignDdb.appendTo(
@@ -2233,7 +2268,9 @@ export class Ribbon {
                 }
                 this.verticalAlignDdb.element.setAttribute(
                     'aria-label', (l10n.getConstant('VerticalAlignment') + ' ' + l10n.getConstant('Align' + this.getAlignText(args))));
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.verticalAlignDdb.createElement = this.parent.createElement;
         this.verticalAlignDdb.appendTo(
@@ -2257,10 +2294,10 @@ export class Ribbon {
                 args.element.setAttribute('aria-label', l10n.getConstant('MergeCells'));
                 if (args.element.classList.contains('e-active')) {
                     this.unMerge();
-                    this.focusSheet();
                 } else {
                     this.merge(`${this.parent.element.id}_merge_all`);
                 }
+                this.focusSheet();
             },
             created: (): void => {
                 const mergeCellTitle: string = l10n.getConstant('MergeCells');
@@ -2268,7 +2305,9 @@ export class Ribbon {
                 this.mergeSplitBtn.element.setAttribute('aria-label', mergeCellTitle);
                 (this.mergeSplitBtn.element.nextElementSibling as HTMLButtonElement).title = l10n.getConstant('SelectMergeType');
             },
-            beforeOpen: (args: MenuEventArgs) => args.element.setAttribute('aria-label', l10n.getConstant('MergeCells'))
+            beforeOpen: (args: MenuEventArgs) => args.element.setAttribute('aria-label', l10n.getConstant('MergeCells')),
+            beforeClose: (args: MenuEventArgs): void => { this.ddbBeforeClose(args); },
+            close: (): void => { this.ddbClose(); }
         });
         this.mergeSplitBtn.createElement = this.parent.createElement;
         this.mergeSplitBtn.appendTo('#' + id + '_merge');
@@ -2472,7 +2511,9 @@ export class Ribbon {
                     break;
                 }
                 this.sortingDdb.element.setAttribute('aria-label', args.item.text);
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.sortingDdb.createElement = this.parent.createElement;
         this.sortingDdb.appendTo(
@@ -2522,7 +2563,9 @@ export class Ribbon {
             select: (args: MenuEventArgs): void => {
                 this.parent.notify(clearViewer, { options: { type: args.item.id.replace(id + '_', '') }, isAction: true });
                 this.clearDdb.element.setAttribute('aria-label', args.item.text);
-            }
+            },
+            beforeClose: this.ddbBeforeClose.bind(this),
+            close: this.ddbClose.bind(this)
         });
         this.clearDdb.createElement = this.parent.createElement;
         this.clearDdb.appendTo(
@@ -3225,6 +3268,7 @@ export class Ribbon {
                 break;
             case `${id}_Xlsx`:
             case `${id}_Xls`:
+            case `${id}_Xlsb`:
             case `${id}_Csv`:
             case `${id}_Pdf`:
                 this.parent.notify(exportDialog, args);
@@ -3703,7 +3747,7 @@ export class Ribbon {
     }
     private fileMenuBeforeOpen(args: BeforeOpenCloseMenuEventArgs): void {
         const l10n: L10n = this.parent.serviceLocator.getService(locale); let wrapper: HTMLElement;
-        const contents: string[] = ['.xlsx', '.xls', '.csv', '.pdf'];
+        const contents: string[] = ['.xlsx', '.xlsb', '.xls', '.csv', '.pdf'];
         if (args.parentItem.text === l10n.getConstant('SaveAs')) {
             [].slice.call(args.element.children).forEach((li: HTMLElement, index: number): void => {
                 wrapper = this.parent.createElement('div', { innerHTML: li.innerHTML });

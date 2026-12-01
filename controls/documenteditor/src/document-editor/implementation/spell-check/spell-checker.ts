@@ -1,11 +1,20 @@
 /* eslint-disable */
-import { LayoutViewer, ContextElementInfo, TextPosition, ElementInfo, ErrorInfo, WCharacterFormat, SpecialCharacterInfo, SpaceCharacterInfo, TextSearchResults, TextInLineInfo, TextSearchResult, MatchResults, SfdtExport, TextExport, WordSpellInfo, TextSearch, HelperMethods } from '../index';
+import {BaselineAlignment, BlockWidget, BodyWidget, BookmarkElementBox, Dictionary, ElementBox,ElementInfo, ErrorTextElementBox, FieldElementBox, FootNoteWidget, FootnoteElementBox, GroupShapeElementBox, HeaderFooterWidget, ImageElementBox, LineWidget, ListTextElementBox, Page, ParagraphWidget, Point, ShapeBase, ShapeElementBox, TableCellWidget, TableRowWidget, TableWidget, TextElementBox,TextWrappingStyle, Underline, WCharacterFormat, Widget } from '@syncfusion/ej2-docx-renderer';
+import {  SfdtExport, TextPosition, TextSearch, TextExport, TextSearchResult, TextSearchResults, HelperMethods, WordSpellInfo, SpecialCharacterInfo, SpaceCharacterInfo, TextInLineInfo, ContextElementInfo, ErrorInfo } from '../index'
 import { ServiceFailureArgs, XmlHttpRequestEventArgs, beforeXmlHttpRequestSend } from './../../index';
-import { Dictionary } from '../../base/dictionary';
-import { ElementBox, TextElementBox, ErrorTextElementBox, LineWidget, TableCellWidget, Page, FieldElementBox, ParagraphWidget, TableWidget, TableRowWidget, HeaderFooterWidget, BlockWidget, ShapeBase, ShapeElementBox, GroupShapeElementBox, BodyWidget, Widget, FootNoteWidget, FootnoteElementBox, BookmarkElementBox, ImageElementBox} from '../viewer/page';
 import { isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { BaselineAlignment, TextWrappingStyle } from '../../base/types';
-import { DocumentHelper } from '../viewer';
+import { DocumentHelper, LayoutViewer } from '../viewer';
+
+/**
+ * @private
+ * Local MatchResults interface for spell checker (overrides the one from layouter)
+ */
+interface LocalMatchResults {
+    matches: RegExpExecArray[];
+    elementInfo: Dictionary<TextElementBox, number>;
+    textResults: TextSearchResults;
+}
+
 /**
  * The spell checker module
  */
@@ -20,7 +29,8 @@ export class SpellChecker {
      * @private
      */
     /* eslint-disable @typescript-eslint/no-explicit-any */
-    public uniqueSpelledWords: any = {};
+    public uniqueSpelledWords: any 
+  
     /**
      * Every time rendering text elementbox we are checking the key length of the uniqueSpelledWords object. This causes performance issue So optimizing it.
      */
@@ -29,15 +39,15 @@ export class SpellChecker {
     /**
      * @private
      */
-    public errorWordCollection: Dictionary<string, ElementBox[]>;
+   public errorWordCollection: Dictionary<string, ElementBox[]>;
     /**
      * @private
      */
-    public uniqueWordsCollection: Dictionary<string, boolean>;
+    public uniqueWordsCollection: Dictionary<string, boolean> 
     /**
      * @private
      */
-    public ignoreAllItems: string[];
+    public ignoreAllItems: string[] 
     /**
      * @private
      */
@@ -50,6 +60,8 @@ export class SpellChecker {
      * @private
      */
     public uniqueKey: string = '';
+    private leftPosition: number = 0;
+    private topPosition: number = 0;
     private removeUnderlineInternal: boolean = false;
     private spellCheckSuggestion: string[];
     private combinedElements: TextElementBox[] = [];
@@ -564,9 +576,10 @@ export class SpellChecker {
         });
     }
 
-
     private splitTextBoxElement(inline: ElementBox, startIndex: number, endIndex: number): ElementBox {
-        this.skipChangeDetection = true;
+        if (this.documentHelper.docxRenderer && this.documentHelper.docxRenderer.editorProperties) {
+            this.documentHelper.docxRenderer.editorProperties.skipChangeDetection = true;
+        }
         let currentElement: ElementBox = inline;
         let node: ElementBox = inline;
         let index: number = inline.line.children.indexOf(node);
@@ -611,8 +624,12 @@ export class SpellChecker {
         } else {
             (inline as TextElementBox).text = (inline as TextElementBox).text.substr(0, startIndex);
         }
-        this.documentHelper.layout.reLayoutParagraph(paragraph, inline.line.indexInOwner, 0, false, false);
-        this.skipChangeDetection = false;
+        const isEmptySelection: boolean = this.documentHelper.owner.editorHistoryModule &&
+        this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo ? this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;       
+        this.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(paragraph, inline.line.indexInOwner, 0, false, false, isEmptySelection);
+        if (this.documentHelper.docxRenderer && this.documentHelper.docxRenderer.editorProperties) {
+            this.documentHelper.docxRenderer.editorProperties.skipChangeDetection = true;
+        }
         return currentElement;
     }
 
@@ -886,7 +903,7 @@ export class SpellChecker {
                             }
                         } else if (collectionElement instanceof TextElementBox) {
                             if (collectionElement.line && collectionElement.line.paragraph && collectionElement.line.paragraph.isInHeaderFooter) {
-                                const matchResults: MatchResults = this.getMatchedResultsFromElement(collectionElement);
+                                const matchResults: LocalMatchResults = this.getMatchedResultsFromElement(collectionElement);
                                 const results: TextSearchResults = matchResults.textResults;
                                 const markIndex: number = (collectionElement.isChangeDetected && !isNullOrUndefined((collectionElement as ErrorTextElementBox).start)) ? (collectionElement as ErrorTextElementBox).start.offset : collectionElement.line.getOffset(collectionElement, 0);
                                 this.documentHelper.owner.searchModule.textSearch.updateMatchedTextLocation(matchResults.matches, results, matchResults.elementInfo, 0, collectionElement, false, null, markIndex);
@@ -1089,7 +1106,7 @@ export class SpellChecker {
             this.addErrorCollection(currentText, elementBox, jsonObject.Suggestions);
             if (currentText.trim() === elementBox.text.trim()) {
                 const backgroundColor: string = (elementBox.line.paragraph.containerWidget instanceof TableCellWidget) ? (elementBox.line.paragraph.containerWidget as TableCellWidget).cellFormat.shading.backgroundColor : this.documentHelper.backgroundColor;
-                this.documentHelper.render.renderWavyLine(elementBox, left, top, underlineY, '#FF0000', 'Single', baselineAlignment, backgroundColor);
+                this.renderWavyLine(elementBox, left, top, underlineY, '#FF0000', 'Single', baselineAlignment, backgroundColor);
                 elementBox.isSpellChecked = true;
             }
         } else {
@@ -1231,7 +1248,6 @@ export class SpellChecker {
         return isCombined;
     }
 
-
     private lookThroughPreviousLine(currentText: string, prevText: string, currentElement: TextElementBox, underlineY: number, beforeIndex: number): boolean {
 
         if (!isNullOrUndefined(currentElement) && currentElement.indexInOwner === 0 && !isNullOrUndefined(currentElement.line.previousLine)) {
@@ -1278,6 +1294,203 @@ export class SpellChecker {
      * @param {number} beforeIndex
      * @private
      */
+    public triggerSpellChecker(elementBox: TextElementBox, containerWidget: Widget, isRTL: boolean, left: number, top: number, underlineY: number, baselineAlignment: BaselineAlignment): void {
+       if (((this.documentHelper.owner.isSpellCheck && !this.removeUnderline) && (this.documentHelper.triggerSpellCheck || elementBox.canTrigger || (elementBox.paragraph.isInHeaderFooter && this.documentHelper.triggerSpellCheckForHF)) && elementBox.text !== ' ' && elementBox.text.trim() !== '' && !this.documentHelper.owner.docxRenderer.textHelper.containsSpecialCharAlone(elementBox.text) && (this.documentHelper.owner.documentEditorSettings.enableSpellCheckOnScroll || !this.documentHelper.isScrollHandler) && (isNullOrUndefined(elementBox.previousNode) || !(elementBox.previousNode instanceof FieldElementBox && (elementBox.previousNode as FieldElementBox).fieldType === 2)))) {
+            elementBox.canTrigger = true;
+            this.leftPosition = this.documentHelper.owner.docxRenderer.render.pageLeft;
+            this.topPosition = this.documentHelper.owner.docxRenderer.render.pageTop;
+            let isDeleteRevision: boolean = false;
+            if (elementBox.revisionLength > 0) {
+                isDeleteRevision = elementBox.getRevision(0).revisionType === "Deletion" ? true : false;
+            }
+            if (!isDeleteRevision) {
+                let errorDetails: ErrorInfo = this.checktextElementHasErrors(elementBox.text, elementBox, left);
+                if (elementBox.istextCombined) {
+                    if (errorDetails.errorFound && !this.documentHelper.owner.docxRenderer.render.isPrinting) {
+                        for (let i: number = 0; i < errorDetails.elements.length; i++) {
+                            let currentElement: ErrorTextElementBox = errorDetails.elements[i];
+                            if (elementBox.ignoreOnceItems.indexOf(currentElement.text) === -1) {
+                                let backgroundColor: string = (containerWidget instanceof TableCellWidget) ? (containerWidget as TableCellWidget).cellFormat.shading.backgroundColor : this.documentHelper.owner.docxRenderer.backgroundColor;
+                                this.renderWavyLine(elementBox, left, top, underlineY, '#FF0000', 'Single', baselineAlignment, backgroundColor);
+                            }
+                        }
+                    }
+                } else if (errorDetails.errorFound && !this.documentHelper.owner.docxRenderer.render.isPrinting) {
+                    let color: string = '#FF0000';
+                    let backgroundColor: string = (containerWidget instanceof TableCellWidget) ? (containerWidget as TableCellWidget).cellFormat.shading.backgroundColor : this.documentHelper.owner.docxRenderer.backgroundColor;
+                    const errors = this.errorWordCollection;
+                    for (let i: number = 0; i < errorDetails.elements.length; i++) {
+                        let currentElement: ErrorTextElementBox = errorDetails.elements[i];
+                        const exactText = this.manageSpecialCharacters(currentElement.text, undefined, true);
+                        if (elementBox.ignoreOnceItems.indexOf(exactText) === -1) {
+                            if (isRTL) {
+                                this.renderWavyLine(currentElement, (isNullOrUndefined(currentElement.end)) ? left : currentElement.end.location.x, top, underlineY, color, 'Single', baselineAlignment, backgroundColor);
+                            } else {
+                                this.renderWavyLine(currentElement, (isNullOrUndefined(currentElement.start)) ? left : currentElement.start.location.x, top, underlineY, color, 'Single', baselineAlignment, backgroundColor);
+                            }
+                            if (errors.containsKey(exactText)) {
+                                const errorElements = errors.get(exactText);
+                                if (errorElements.indexOf(currentElement) === -1) {
+                                    errorElements.push(currentElement);
+                                 }
+                            }
+                        }
+                    }
+                } else if (elementBox.isChangeDetected || this.documentHelper.triggerElementsOnLoading) {
+                    this.handleChangeDetectedElements(elementBox, underlineY, left, top, baselineAlignment);
+                    elementBox.isSpellCheckTriggered = true;
+                }
+            }
+        }
+    }
+
+    public handleChangeDetectedElements(elementBox: TextElementBox, underlineY: number, left: number, top: number, baselineAlignment: BaselineAlignment): void {
+        let checkText: string = elementBox.text.trim();
+        let beforeIndex: number = this.documentHelper.owner.docxRenderer.render.pageIndex;
+        if (elementBox.text === '\v') {
+            return;
+        }
+        if (!this.checkElementCanBeCombined(elementBox, underlineY, beforeIndex, true)) {
+            /* eslint-disable @typescript-eslint/no-explicit-any */
+            let splittedText: any[] = checkText.split(/[()\/\s{}\[\]]+/);
+            let markindex: number = elementBox.line.getOffset(elementBox, 0);
+            let spaceValue: number = 1;
+            if (splittedText.length > 1) {
+                for (let i: number = 0; i < splittedText.length; i++) {
+                    let currentText: string = splittedText[i];
+                    let retrievedText: string = this.manageSpecialCharacters(currentText, undefined, true);
+                    if (this.ignoreAllItems.indexOf(retrievedText) === -1 && elementBox.ignoreOnceItems.indexOf(retrievedText) === -1) {
+                        this.handleUnorderedElements(retrievedText, elementBox, underlineY, i, markindex, i === splittedText.length - 1);
+                        markindex += currentText.length + spaceValue;
+                    }
+                }
+                elementBox.isChangeDetected = false;
+            } else {
+                let retrievedText: string = this.manageSpecialCharacters(checkText, undefined, true);
+                let text: any = retrievedText.split(/[()\s{}\[\]]+/);
+                retrievedText  = text[0];
+                if (checkText.length > 0) {
+
+                    if (this.ignoreAllItems.indexOf(retrievedText) === -1 && elementBox.ignoreOnceItems.indexOf(retrievedText) === -1) {
+                        let indexInLine: number = elementBox.indexInOwner;
+                        let indexinParagraph: number = elementBox.line.paragraph.indexInOwner;
+                        let spellInfo: WordSpellInfo = this.checkSpellingInPageInfo(retrievedText, elementBox);
+                        if (spellInfo.isElementPresent && this.enableOptimizedSpellCheck) {
+                            let jsonObject: any = JSON.parse('{\"HasSpellingError\":' + spellInfo.hasSpellError + '}');
+
+                            this.handleWordByWordSpellCheck(jsonObject, elementBox, left, top, underlineY, baselineAlignment, true);
+                        } else {
+                            if (this.isInUniqueWords(retrievedText)) {
+                                let hasSpellingError: boolean = this.isErrorWord(retrievedText) ? true : false;
+                                let jsonObject: any = JSON.parse('{\"HasSpellingError\":' + hasSpellingError + '}');
+                                this.handleWordByWordSpellCheck(jsonObject, elementBox, left, top, underlineY, baselineAlignment, true);
+                            } else if ((!this.documentHelper.owner.editorModule.triggerPageSpellCheck || this.documentHelper.triggerElementsOnLoading) && this.documentHelper.triggerSpellCheck) {
+                                /* eslint-disable @typescript-eslint/no-explicit-any */
+                                this.callSpellChecker(this.languageID, checkText, true, this.allowSpellCheckAndSuggestion).then((data: any) => {
+                                    /* eslint-disable @typescript-eslint/no-explicit-any */
+                                    let jsonObject: any = JSON.parse(data);
+                                    if (!isNullOrUndefined(this)) {
+                                        let canUpdate: boolean = (beforeIndex === this.documentHelper.owner.docxRenderer.render.pageIndex || elementBox.isVisible) && (indexInLine === elementBox.indexInOwner) && (indexinParagraph === elementBox.line.paragraph.indexInOwner);
+                                        this.handleWordByWordSpellCheck(jsonObject, elementBox, left, top, underlineY, baselineAlignment, canUpdate, checkText);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    elementBox.isChangeDetected = false; 
+                }
+            }
+        }
+    }
+
+    public handleUnorderedElements(currentText: string, elementBox: TextElementBox, underlineY: number, iteration: number, markIndex: number, isLastItem?: boolean, combinedElements?: TextElementBox[]): void {
+        let indexInLine: number = elementBox.indexInOwner;
+        let indexinParagraph: number = elementBox.line.paragraph.indexInOwner;
+        if (currentText.length > 0) {
+            let spellInfo: WordSpellInfo = this.checkSpellingInPageInfo(currentText);
+            if (spellInfo.isElementPresent && this.enableOptimizedSpellCheck) {
+                let jsonObject: any = JSON.parse('{\"HasSpellingError\":' + spellInfo.hasSpellError + '}');
+                this.handleSplitWordSpellCheck(jsonObject, currentText, elementBox, true, underlineY, iteration, markIndex, isLastItem, combinedElements);
+            } else {
+                let canUpdate: boolean = (elementBox.isVisible) && (indexInLine === elementBox.indexInOwner) && (indexinParagraph === elementBox.line.paragraph.indexInOwner);
+                if (this.isInUniqueWords(currentText)) {
+                    let hasSpellingError: boolean = this.isErrorWord(currentText) ? true : false;
+                    let jsonObject: any = JSON.parse('{\"HasSpellingError\":' + hasSpellingError + '}');
+                    this.handleSplitWordSpellCheck(jsonObject, currentText, elementBox, canUpdate, underlineY, iteration, markIndex, isLastItem, combinedElements);
+                } 
+                else if ((!this.documentHelper.owner.editorModule.triggerPageSpellCheck || this.documentHelper.triggerElementsOnLoading) && this.documentHelper.triggerSpellCheck) {
+                    const prevCombined: TextElementBox[] = isNullOrUndefined(combinedElements) ? [] : [...combinedElements];
+                    /* eslint-disable @typescript-eslint/no-explicit-any */
+                    this.callSpellChecker(this.languageID, currentText, true, this.allowSpellCheckAndSuggestion).then((data: any) => {
+                        /* eslint-disable @typescript-eslint/no-explicit-any */
+                        let jsonObject: any = JSON.parse(data);
+                        if (!isNullOrUndefined(this)) {
+                            if (prevCombined && prevCombined.length > 0) {
+                                this.handleSplitWordSpellCheck(jsonObject, currentText, elementBox, true, underlineY, iteration, markIndex, isLastItem, prevCombined);
+                                for (let i: number = 0; i < prevCombined.length; i++) {
+                                    const textElement: TextElementBox = prevCombined[i];
+                                    if (textElement.istextCombined) {
+                                        const backgroundColor: string = (elementBox.line.paragraph.containerWidget instanceof TableCellWidget) ? (elementBox.paragraph.containerWidget as TableCellWidget).cellFormat.shading.backgroundColor : this.documentHelper.owner.docxRenderer.backgroundColor;
+                                        const para = elementBox.line.paragraph;
+                                        let lineY = para.y;
+                                        for (let i = 0; i < para.childWidgets.length; i++) {
+                                            if (para.childWidgets[i] == elementBox.line) break;
+                                            lineY += (para.childWidgets[i] as LineWidget).height;
+                                        }
+                                        const xPosition: number = this.documentHelper.selection.getLeftInternal(textElement.line, textElement, textElement.line.indexInOwner);
+                                        if (elementBox.isRightToLeft) {
+                                            this.renderWavyLine(textElement, xPosition, lineY, underlineY, '#FF0000', 'Single', elementBox.characterFormat.baselineAlignment, backgroundColor);
+                                        } else {
+                                            this.renderWavyLine(textElement, xPosition, lineY, underlineY, '#FF0000', 'Single', elementBox.characterFormat.baselineAlignment, backgroundColor);
+                                        }
+                                    }
+                                }
+                            } else {
+                                this.handleSplitWordSpellCheck(jsonObject, currentText, elementBox, canUpdate, underlineY, iteration, markIndex, isLastItem, prevCombined);
+                            }
+                        }
+                    });
+                    elementBox.isChangeDetected = false;
+                }
+            }
+        }
+    }
+    public renderWavyLine(elementBox: TextElementBox, left: number, top: number, underlineY: number, color: string, underline: Underline, baselineAlignment: BaselineAlignment, backgroundColor?: string): void {
+        if (this.documentHelper.owner.docxRenderer.render.isPrinting || this.documentHelper.owner.docxRenderer.render.skipRenderWavyLine) {
+            return;
+        }
+        if (elementBox.text.length > 1) {
+            let renderedHeight: number = elementBox.height / (baselineAlignment === 'Normal' ? 1 : 1.5);
+            let topMargin: number = elementBox.margin.top;
+            let underlineHeight: number = renderedHeight / 20;
+            const frequencyRange: number = 0.5;
+            const amplitudeRange: number = 1.0;
+            const stepToCover: number = .7;
+            let y: number = 0;
+            if (baselineAlignment === 'Subscript' || elementBox instanceof ListTextElementBox) {
+                y = (renderedHeight - 2 * underlineHeight) + top;
+                topMargin += elementBox.height - renderedHeight;
+                y += topMargin > 0 ? topMargin : 0;
+            } else {
+                y = underlineY + top;
+            }
+
+            let specialCharacter: SpecialCharacterInfo = this.getSpecialCharactersInfo(elementBox);
+
+            let whiteSpaceData: SpaceCharacterInfo = this.getWhiteSpaceCharacterInfo(elementBox);
+
+            let x: number = left + specialCharacter.beginningWidth + ((whiteSpaceData.isBeginning) ? whiteSpaceData.width : 0) + elementBox.margin.left;
+            let x1: number = x * this.documentHelper.zoomFactor + this.leftPosition;
+            let y1: number = y * this.documentHelper.zoomFactor + this.topPosition;
+
+            let x2: number = x1 + this.documentHelper.owner.docxRenderer.render.getScaledValue(elementBox.width - (specialCharacter.beginningWidth + specialCharacter.endWidth) - whiteSpaceData.width);
+            let startingPoint: Point = new Point(x1, y1);
+            let endingPoint: Point = new Point(x2, y1);
+
+            this.documentHelper.owner.docxRenderer.render.drawWavy(startingPoint, endingPoint, (x2 - x1) * frequencyRange, amplitudeRange, stepToCover, color, elementBox.height, backgroundColor);
+        }
+    }
+    
     public handleCombinedElements(elementBox: TextElementBox, currentText: string, underlineY: number): void {
         const splittedText: any[] = currentText.split(/[()\s{}\[\]]+/);
 
@@ -1286,15 +1499,16 @@ export class SpellChecker {
                 for (let i: number = 0; i < splittedText.length; i++) {
                     let currentText: string = splittedText[i];
                     currentText = this.manageSpecialCharacters(currentText, undefined, true);
+                    let value: boolean = i === splittedText.length - 1;
                     if (this.ignoreAllItems.indexOf(currentText) === -1 && elementBox instanceof TextElementBox && elementBox.ignoreOnceItems.indexOf(currentText) === -1) {
-                        this.documentHelper.render.handleUnorderedElements(currentText, elementBox, underlineY, i, 0, i === splittedText.length - 1, this.combinedElements);
+                        this.handleUnorderedElements(currentText, elementBox, underlineY, i, 0, value , this.combinedElements);
                     }
                 }
             } else {
                 currentText = this.manageSpecialCharacters(currentText, undefined, true);
                 let text: any = currentText.split(/[()\s{}\[\]]+/);
                 currentText  = text[0];
-                this.documentHelper.render.handleUnorderedElements(currentText, elementBox, underlineY, 0, 0, true, this.combinedElements);
+                this.handleUnorderedElements(currentText, elementBox, underlineY, 0, 0, true, this.combinedElements);
             }
         }
     }
@@ -1326,7 +1540,7 @@ export class SpellChecker {
         }
         if (jsonObject.HasSpellingError && elementBox.text !== ' ' && isSamePage) {
             const textSearch: TextSearch = this.documentHelper.owner.searchModule.textSearch;
-            let matchResults: MatchResults = this.getMatchedResultsFromElement(elementBox, currentText);
+            let matchResults: LocalMatchResults = this.getMatchedResultsFromElement(elementBox, currentText);
             // Handled combined elements split to multiple lines when textResults is empty.
             // Only the first element will be rendered with wavy line. Other elements will be rendered in renderTextElementBox method in render Element.
             if (!isNullOrUndefined(combinedElements) && matchResults.textResults.length === 0 && combinedElements.length > 0) {
@@ -1348,7 +1562,6 @@ export class SpellChecker {
         }
         this.updateUniqueWord([{ Text: currentText, HasSpellError: jsonObject.HasSpellingError }]);
     }
-
 
     private handleMatchedResults(results: TextSearchResults, elementBox: TextElementBox, wavyLineY: number, index: number, suggestions?: string[], isLastItem?: boolean, errorText?: string, combinedElements?: TextElementBox[]): void {
         if (results.length === 0 && isLastItem) {
@@ -1393,9 +1606,9 @@ export class SpellChecker {
                 lineY += (para.childWidgets[i] as LineWidget).height;
             }
             if (elementBox.isRightToLeft) {
-                this.documentHelper.render.renderWavyLine(span, span.end.location.x, lineY, wavyLineY, color, 'Single', elementBox.characterFormat.baselineAlignment, backgroundColor);
+                this.renderWavyLine(span, span.end.location.x, lineY, wavyLineY, color, 'Single', elementBox.characterFormat.baselineAlignment, backgroundColor);
             } else {
-                this.documentHelper.render.renderWavyLine(span, span.start.location.x, lineY, wavyLineY, color, 'Single', elementBox.characterFormat.baselineAlignment, backgroundColor);
+                this.renderWavyLine(span, span.start.location.x, lineY, wavyLineY, color, 'Single', elementBox.characterFormat.baselineAlignment, backgroundColor);
             }
             if (isLastItem) {
                 elementBox.isSpellChecked = true;
@@ -1505,7 +1718,7 @@ export class SpellChecker {
                             }
                             else {
                                 if (isNullOrUndefined(element) && errorElements[j].line && errorElements[j].line.paragraph && errorElements[j].line.paragraph.isInHeaderFooter) {
-                                    const matchResults: MatchResults = this.getMatchedResultsFromElement(errorElements[j]);
+                                    const matchResults: LocalMatchResults = this.getMatchedResultsFromElement(errorElements[j]);
                                     const results: TextSearchResults = matchResults.textResults;
                                     const markIndex: number = (errorElements[j].isChangeDetected && !isNullOrUndefined((errorElements[j] as ErrorTextElementBox).start)) ? (errorElements[j] as ErrorTextElementBox).start.offset : errorElements[j].line.getOffset(errorElements[j], 0);
                                     this.documentHelper.owner.searchModule.textSearch.updateMatchedTextLocation(matchResults.matches, results, matchResults.elementInfo, 0, errorElements[j], false, null, markIndex);
@@ -1559,7 +1772,7 @@ export class SpellChecker {
                     } else if (element.element instanceof TextElementBox) {
                         let errorElement: ElementBox = element.element;
                         const currentText: string = element.element.text.trim();
-                        const matchResults: MatchResults = this.getMatchedResultsFromElement(errorElement, currentText);
+                        const matchResults: LocalMatchResults = this.getMatchedResultsFromElement(errorElement, currentText);
                         const results: TextSearchResults = matchResults.textResults;
                         const markIndex: number = errorElement.line.getOffset(errorElement, 0);
                         this.documentHelper.owner.searchModule.textSearch.updateMatchedTextLocation(matchResults.matches, results, matchResults.elementInfo, 0, errorElement, false, null, markIndex);
@@ -1699,7 +1912,7 @@ export class SpellChecker {
      * @param {string} currentText - Specifies the current text
      * @returns {MatchResults} - Returns match results info.
      */
-    public getMatchedResultsFromElement(errorElement: ElementBox, currentText?: string): MatchResults {
+    public getMatchedResultsFromElement(errorElement: ElementBox, currentText?: string): LocalMatchResults {
         const line: LineWidget = (errorElement as TextElementBox).line;
         const searchText: string = (isNullOrUndefined(currentText)) ? (errorElement as TextElementBox).text : currentText;
         const pattern: RegExp = this.documentHelper.owner.searchModule.textSearch.stringToRegex(searchText, 'CaseSensitive');
@@ -1764,7 +1977,7 @@ export class SpellChecker {
         matchedText = text.match(/[\s]+/);
         if (!isNullOrUndefined(matchedText) && matchedText.length > 0) {
             for (let i: number = 0; i < matchedText.length; i++) {
-                width += this.documentHelper.textHelper.getWidth(matchedText[i], characterFormat, elementBox.scriptType);
+                width += this.documentHelper.owner.docxRenderer.textHelper.getWidth(matchedText[i], characterFormat, elementBox.scriptType);
                 length += matchedText[i].length;
             }
 
@@ -1791,7 +2004,7 @@ export class SpellChecker {
         matchedText = text.match(/^[\#\@\!\~\$\%\^\&\*\(\)\-\_\+\=\{\}\[\]\:\;\"\'\,\<\.\>\/\?\`]*/);
         for (let i: number = 0; i < matchedText.length; i++) {
             if (!isNullOrUndefined(matchedText[i]) && matchedText[i].length > 0) {
-                beginingwidth = this.documentHelper.textHelper.getWidth(matchedText[i], characterFormat, elementBox.scriptType);
+                beginingwidth = this.documentHelper.owner.docxRenderer.textHelper.getWidth(matchedText[i], characterFormat, elementBox.scriptType);
             }
             length = matchedText.length;
         }
@@ -1799,7 +2012,7 @@ export class SpellChecker {
         matchedText = text.match(/[\#\@\!\~\$\%\^\&\*\(\)\-\_\+\=\{\}\[\]\:\;\"\'\,\<\.\>\/\?\`]*$/);
         for (let i: number = 0; i < matchedText.length; i++) {
             if (!isNullOrUndefined(matchedText[i]) && matchedText[i].length > 0) {
-                endWidth = this.documentHelper.textHelper.getWidth(matchedText[i], characterFormat, elementBox.scriptType);
+                endWidth = this.documentHelper.owner.docxRenderer.textHelper.getWidth(matchedText[i], characterFormat, elementBox.scriptType);
             }
             length = matchedText.length;
         }
@@ -2050,10 +2263,10 @@ export class SpellChecker {
      * @private
      */
     public triggerErrorForNonRenderPages(): void {
-        if (this.documentHelper.render) {
+        if (this.documentHelper.owner.docxRenderer.render) {
             setTimeout(() => {
-                for (let i: number = 0; i < this.documentHelper.pages.length; i++) {
-                    let page: Page = this.documentHelper.pages[i];
+                for (let i: number = 0; i < this.documentHelper.docxRenderer.pages.length; i++) {
+                    let page: Page = this.documentHelper.docxRenderer.pages[i];
                     if (this.pageCacheIndex.indexOf(page.index) === -1) {
                         if (this.documentHelper.cachedPages.indexOf(page.index) === -1) {
                             this.documentHelper.cachedPages.push(page.index);
@@ -2072,9 +2285,9 @@ export class SpellChecker {
                                         this.documentHelper.triggerElementsOnLoading = true;
                                         this.documentHelper.triggerSpellCheck = true;
                                         this.documentHelper.triggerElementsOnLoading = true;
-                                        this.documentHelper.render.skipRenderWavyLine = true;
+                                        this.documentHelper.owner.docxRenderer.render.skipRenderWavyLine = true;
                                         this.triggerPage(page);
-                                        this.documentHelper.render.skipRenderWavyLine = false;
+                                        this.documentHelper.owner.docxRenderer.render.skipRenderWavyLine = false;
                                         this.documentHelper.triggerSpellCheck = false;
                                         this.documentHelper.triggerElementsOnLoading = false;
                                     }
@@ -2082,8 +2295,8 @@ export class SpellChecker {
                             })
                                 .catch()
                             {
-                                if (!isNullOrUndefined(this.documentHelper.render)) {
-                                    this.documentHelper.render.skipRenderWavyLine = false;
+                                if (!isNullOrUndefined(this.documentHelper.owner.docxRenderer.render)) {
+                                    this.documentHelper.owner.docxRenderer.render.skipRenderWavyLine = false;
                                 }
                             }
                         }
@@ -2104,7 +2317,7 @@ export class SpellChecker {
             let lineWidget: LineWidget = paragarph.childWidgets[i] as LineWidget;
             for (let j: number = 0; j < lineWidget.children.length; j++) {
                 if (lineWidget.children[j] instanceof TextElementBox && lineWidget.children[j].width !== 0 && lineWidget.children[j].height !== 0) {
-                    this.documentHelper.render.triggerSpellChecker(lineWidget.children[j] as TextElementBox, undefined, false, 0, 0, 0, undefined);
+                    this.triggerSpellChecker(lineWidget.children[j] as TextElementBox, undefined, false, 0, 0, 0, undefined);
                 }
             }
         }
@@ -2180,7 +2393,7 @@ export class SpellChecker {
                     (wrappingType !== "Behind" && shape.textWrappingStyle === "Behind")) {
                     continue;
                 }
-                if (!this.documentHelper.render.isOverLappedShapeWidget(shape) || overLappedShapeWidgets.containsKey(shape.zOrderPosition)) {
+                if (!this.documentHelper.owner.docxRenderer.render.isOverLappedShapeWidget(shape) || overLappedShapeWidgets.containsKey(shape.zOrderPosition)) {
                     if (shape instanceof ShapeElementBox) {
                         this.triggerShapeElementBox(shape, page);
                     } else if (shape instanceof GroupShapeElementBox) {

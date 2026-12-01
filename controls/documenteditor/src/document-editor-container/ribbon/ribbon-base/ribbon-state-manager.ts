@@ -35,7 +35,7 @@ export class RibbonStateManager {
         if (!ribbon) {
             return;
         }
-        const isProtectedDocument: boolean = this.container.documentEditor.documentHelper.protectionType !== 'NoProtection' || this.container.documentEditor.isReadOnly;
+        const isProtectedDocument: boolean = this.container.documentEditor.documentHelper.owner.docxRenderer.protectionType !== 'NoProtection' || this.container.documentEditor.isReadOnly;
         const isSelectionInProtectedRegion: boolean = this.container.documentEditor.editorModule.restrictEditing;
         if (isProtectedDocument) {
             this.enableDisableRibbonItem(ribbon, !isSelectionInProtectedRegion && !this.container.documentEditor.isReadOnly);
@@ -158,7 +158,7 @@ export class RibbonStateManager {
                 const documentEditor: DocumentEditor = this.container.documentEditor;
                 let enable: boolean = false;
                 if (!isNullOrUndefined(documentEditor) && (documentEditor.isReadOnly ||
-                    documentEditor.documentHelper.isDocumentProtected)) {
+                    documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected)) {
                     enable = documentEditor.documentHelper.isCommentOnlyMode || !documentEditor.isReadOnlyMode;
                 }
                 this.container.ribbon.enableDisableInsertComment(enable);

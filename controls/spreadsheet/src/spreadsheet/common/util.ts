@@ -1624,7 +1624,8 @@ export function updateAction(
                     options.eventArgs.definedNames, activeSheetIndex: options.eventArgs.activeSheetIndex, isUndoRedo: true,
                 insertType: options.eventArgs.modelType === 'Row' ? 'above' : 'before', comments: options.eventArgs.comments,
                 notes: options.eventArgs.notesCol, conditionalFormats: options.eventArgs.conditionalFormats,
-                prevAction: options.action, freezePane: eventArgs.freezePane });
+                prevAction: options.action, freezePane: eventArgs.freezePane, formulaChanges: options.eventArgs.formulaChanges,
+                filterPredicates: options.eventArgs.deletedPredicates, filterRange: options.eventArgs.deletedFilterRange });
         } else {
             spreadsheet.notify(
                 deleteModel, <InsertDeleteModelArgs>{ model: sheet, start: options.eventArgs.startIndex,

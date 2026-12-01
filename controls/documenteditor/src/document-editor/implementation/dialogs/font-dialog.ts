@@ -3,8 +3,8 @@ import { Selection } from '../index';
 import { createElement, isNullOrUndefined, L10n } from '@syncfusion/ej2-base';
 import { DropDownList, ComboBox } from '@syncfusion/ej2-dropdowns';
 import { CheckBox } from '@syncfusion/ej2-buttons';
-import { WCharacterFormat } from '../format/character-format';
-import { Underline, Strikethrough, BaselineAlignment } from '../../base/types';
+import { BaselineAlignment, Strikethrough, Underline, WCharacterFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { ColorPicker, ColorPickerEventArgs } from '@syncfusion/ej2-inputs';
 import { DocumentHelper } from '../viewer';
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
@@ -38,7 +38,6 @@ export class FontDialog {
     private fontColor: string = undefined;
     private allCaps: boolean = undefined;
     private isListDialog: boolean = false;
-
 
     private effectLabel: HTMLElement;
     private strikeThroughElement: HTMLInputElement;
@@ -438,7 +437,7 @@ export class FontDialog {
         if (this.characterFormat) {
             format = this.characterFormat;
         } else {
-            format = new WCharacterFormat(undefined, this.documentHelper.owner);
+            format = new WCharacterFormat(undefined, this.documentHelper.owner.docxRenderer);
         }
         if (!isNullOrUndefined(this.bold)) {
             format.bold = this.bold;

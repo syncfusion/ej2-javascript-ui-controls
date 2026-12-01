@@ -1,21 +1,19 @@
-import { Dictionary } from '../../base/dictionary';
-import { WList } from '../list/list';
-import { WAbstractList } from '../list/abstract-list';
-import { WListLevel } from '../list/list-level';
-import { Selection, WListFormat } from '../index';
+import {
+    Dictionary, ParagraphWidget, Point, TableRowWidget, TableWidget, WAbstractList,
+    WList, WListFormat, WListLevel, WParagraphFormat
+} from '@syncfusion/ej2-docx-renderer';
+
+import { HelperMethods, Selection } from '../index';
 import { TextPosition } from '../selection/selection-helper';
 import { DocumentEditor } from '../../document-editor';
 import { Action, CONTROL_CHARACTERS } from '../../index';
-import { LayoutViewer } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { BaseHistoryInfo, ListInfo } from './base-history-info';
 import { ModifiedParagraphFormat, ModifiedLevel, RowHistoryFormat, TableHistoryInfo, CellHistoryFormat } from './history-helper';
 import { HistoryInfo } from './history-info';
-import { WParagraphFormat } from '../format/paragraph-format';
-import { ParagraphWidget, TableRowWidget, TableWidget } from '../viewer/page';
-import { Point, HelperMethods } from '../editor/editor-helper';
+
 import { TableResizer } from '../editor/table-resizer';
-import { DocumentHelper } from '../viewer';
+import { DocumentHelper, LayoutViewer } from '../viewer';
 
 /**
  *  `EditorHistory` Module class is used to handle history preservation
@@ -43,9 +41,18 @@ export class EditorHistory {
      */
     public isUndoing: boolean = false;
     /**
+     * Gets or sets whether currently redoing.
      * @private
      */
-    public isRedoing: boolean = false;
+    public get isRedoing(): boolean {
+        return this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties ?
+            this.owner.docxRenderer.editorProperties.isRedoing : false;
+    }
+    public set isRedoing(value: boolean) {
+        if (this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties) {
+            this.owner.docxRenderer.editorProperties.isRedoing = value;
+        }
+    }
     /**
      * @private
      */
@@ -160,7 +167,6 @@ export class EditorHistory {
         return this.owner.viewer;
     }
 
-
     private getModuleName(): string {
         return 'EditorHistory';
     }
@@ -263,20 +269,22 @@ export class EditorHistory {
         if (tableResize.resizeNode === 1) {
             this.initializeHistory('RowResizing');
             if (!isNullOrUndefined(this.currentBaseHistoryInfo)) {
-                tableResize.currentResizingTable = tableResize.currentResizingTable.combineWidget(this.viewer) as TableWidget;
+                tableResize.currentResizingTable = tableResize.currentResizingTable.combineWidget(
+                    this.owner.docxRenderer.viewer) as TableWidget;
                 this.currentBaseHistoryInfo.modifiedProperties.push(new RowHistoryFormat(
                     tableResize.currentResizingTable, startingPoint,
                     (tableResize.currentResizingTable.childWidgets[tableResize.resizerPosition] as TableRowWidget).rowFormat, this.owner));
-                this.documentHelper.layout.reLayoutTable(tableResize.currentResizingTable);
+                this.documentHelper.owner.docxRenderer.layout.reLayoutTable(tableResize.currentResizingTable);
             }
         } else {
             this.initializeHistory('CellResizing');
             if (this.currentBaseHistoryInfo) {
-                tableResize.currentResizingTable = tableResize.currentResizingTable.combineWidget(this.viewer) as TableWidget;
+                tableResize.currentResizingTable = tableResize.currentResizingTable.combineWidget(
+                    this.owner.docxRenderer.viewer) as TableWidget;
                 const tableHistoryInfo: TableHistoryInfo = new TableHistoryInfo(tableResize.currentResizingTable, this.owner);
                 tableHistoryInfo.startingPoint = startingPoint;
                 this.currentBaseHistoryInfo.modifiedProperties.push(tableHistoryInfo);
-                this.documentHelper.layout.reLayoutTable(tableResize.currentResizingTable);
+                this.documentHelper.owner.docxRenderer.layout.reLayoutTable(tableResize.currentResizingTable);
             }
         }
     }
@@ -471,28 +479,34 @@ export class EditorHistory {
                     this.owner.editorModule.setPositionForCurrentIndex(startPosition, this.currentHistoryInfo.insertPosition);
                     const endPosition: TextPosition = new TextPosition(selection.owner);
                     this.owner.editorModule.setPositionForCurrentIndex(endPosition, this.currentHistoryInfo.endPosition);
-                    this.documentHelper.layout.reLayoutParagraph(startPosition.paragraph, 0, 0);
+                    const isEmptySelection: boolean = this.owner.editorHistoryModule &&
+                    this.owner.editorHistoryModule.currentBaseHistoryInfo ?
+                        this.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;
+                    this.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(
+                        startPosition.paragraph, 0, 0, undefined, undefined, isEmptySelection);
                     if (endPosition.paragraph !== startPosition.paragraph) {
-                        this.documentHelper.layout.reLayoutParagraph(endPosition.paragraph, 0, 0);
+                        this.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(
+                            endPosition.paragraph, 0, 0, undefined, undefined, isEmptySelection);
                     }
                 }
             }
             if (this.currentHistoryInfo.action === 'ReplaceAll') {
-                this.documentHelper.contentControlCollection = [];
-                this.documentHelper.layout.layoutWholeDocument();
+                this.documentHelper.owner.docxRenderer.contentControlCollection = [];
+                this.documentHelper.owner.documentHelper.layoutWholeDocument();
             } else if (selection.owner.isShiftingEnabled) {
                 if (!isNullOrUndefined(selection.editRegionHighlighters)) {
                     selection.editRegionHighlighters.clear();
                 }
-                this.documentHelper.layout.shiftLayoutedItems(true);
+                this.documentHelper.owner.editorModule.publishSelectionEndParagraph();
+                this.documentHelper.owner.docxRenderer.layout.shiftLayoutedItems(true);
                 if (this.owner.enableHeaderAndFooter) {
                     this.owner.editorModule.updateHeaderFooterWidget();
                 }
-                this.documentHelper.removeEmptyPages();
+                this.documentHelper.owner.docxRenderer.removeEmptyPages();
             }
         }
         if (this.owner.showRevisions && !this.owner.editorModule.restrictLayout
-           && this.viewer.owner.enableLayout && !this.owner.revisions.isAcceptAllOrRejectAll) {
+           && this.owner.docxRenderer.enableLayout && !this.owner.revisions.isAcceptAllOrRejectAll) {
             this.owner.trackChangesPane.updatePendingChangesToView();
             this.owner.trackChangesPane.updateTrackChanges();
         }
@@ -512,8 +526,8 @@ export class EditorHistory {
         }
         selection.upDownSelectionLength = selection.end.location.x;
         this.documentHelper.isScrollHandler = true;
-        if (!this.owner.editorModule.restrictLayout && this.viewer.owner.enableLayout) {
-            this.viewer.updateScrollBars();
+        if (!this.owner.editorModule.restrictLayout && this.owner.docxRenderer.enableLayout) {
+            this.owner.viewer.updateScrollBars();
         }
         selection.fireSelectionChanged(true);
         this.documentHelper.isScrollHandler = false;
@@ -561,7 +575,8 @@ export class EditorHistory {
         this.currentBaseHistoryInfo.updateSelection();
         const collection: Dictionary<number, ModifiedLevel> = new Dictionary<number, ModifiedLevel>();
         for (let i: number = 0; i < currentAbstractList.levels.length; i++) {
-            const levels: WListLevel = this.documentHelper.getAbstractListById(list.abstractListId).levels[parseInt(i.toString(), 10)];
+            const levels: WListLevel = this.documentHelper.owner.docxRenderer.getAbstractListById(
+                list.abstractListId).levels[parseInt(i.toString(), 10)];
             this.currentBaseHistoryInfo.addModifiedPropertiesForList(levels);
             const modifiedLevel: ModifiedLevel = new ModifiedLevel(levels, currentAbstractList.levels[parseInt(i.toString(), 10)]);
             if (!isNullOrUndefined(levels)) {
@@ -585,11 +600,12 @@ export class EditorHistory {
             this.modifiedParaFormats = new Dictionary<BaseHistoryInfo, ModifiedParagraphFormat[]>();
         }
         const collection: ModifiedParagraphFormat[] = [];
-        for (let i: number = 0; i < this.documentHelper.listParagraphs.length; i++) {
-            const paragraph: ParagraphWidget = this.documentHelper.listParagraphs[parseInt(i.toString(), 10)];
+        for (let i: number = 0; i < this.documentHelper.owner.docxRenderer.listParagraphs.length; i++) {
+            const paragraph: ParagraphWidget = this.documentHelper.owner.docxRenderer.listParagraphs[parseInt(i.toString(), 10)];
             const paraFormat: WParagraphFormat = paragraph.paragraphFormat;
-            const currentList: WList = this.documentHelper.getListById(paraFormat.listFormat.listId);
-            const listLevel: WListLevel = this.documentHelper.layout.getListLevel(currentList, paraFormat.listFormat.listLevelNumber);
+            const currentList: WList = this.documentHelper.owner.docxRenderer.getListById(paraFormat.listFormat.listId);
+            const listLevel: WListLevel = this.documentHelper.owner.docxRenderer.layout.getListLevel(
+                currentList, paraFormat.listFormat.listLevelNumber);
             if (modifiedLevelsInternal.containsKey(paraFormat.listFormat.listLevelNumber)
                 && modifiedLevelsInternal.get(paraFormat.listFormat.listLevelNumber).ownerListLevel === listLevel) {
                 const modifiedFormat: WParagraphFormat = new WParagraphFormat(null);
@@ -621,9 +637,9 @@ export class EditorHistory {
             this.owner.editorModule.copyListLevel(modifiedLevel.ownerListLevel, modifiedLevel.modifiedListLevel);
         }
         this.documentHelper.owner.isLayoutEnabled = true;
-        this.documentHelper.renderedLists.clear();
-        this.documentHelper.renderedLevelOverrides = [];
-        this.documentHelper.layout.layoutWholeDocument();
+        this.documentHelper.owner.docxRenderer.renderedLists.clear();
+        this.documentHelper.owner.docxRenderer.renderedLevelOverrides = [];
+        this.documentHelper.owner.documentHelper.layoutWholeDocument();
         const selection: Selection = this.documentHelper.selection;
         selection.start.updatePhysicalPosition(true);
         if (selection.isEmpty) {
@@ -642,7 +658,7 @@ export class EditorHistory {
      */
     public undo(): void {
         if ((this.owner.isReadOnlyMode && !this.owner.documentHelper.isCommentOnlyMode &&
-            (this.owner.documentHelper.protectionType !== 'FormFieldsOnly')) ||
+            (this.owner.documentHelper.owner.docxRenderer.protectionType !== 'FormFieldsOnly')) ||
             !this.canUndo() || !this.owner.enableHistoryMode) {
             return;
         }
@@ -663,7 +679,7 @@ export class EditorHistory {
      */
     public redo(): void {
         if ((this.owner.isReadOnlyMode && !this.owner.documentHelper.isCommentOnlyMode &&
-            (this.owner.documentHelper.protectionType !== 'FormFieldsOnly'))
+            (this.owner.documentHelper.owner.docxRenderer.protectionType !== 'FormFieldsOnly'))
             || !this.canRedo() || !this.owner.enableHistoryMode) {
             return;
         }

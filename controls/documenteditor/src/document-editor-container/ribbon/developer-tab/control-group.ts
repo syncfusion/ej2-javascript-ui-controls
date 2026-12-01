@@ -172,7 +172,7 @@ export class ControlGroup {
     public updateSelection(): void {
         // Update UI state based on current selection
         const isReadOnly: boolean = this.documentEditor.isReadOnly;
-        const isDocumentProtected: boolean = this.documentEditor.documentHelper.isDocumentProtected;
+        const isDocumentProtected: boolean = this.documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected;
         const isHeaderFooter: boolean = this.documentEditor.enableHeaderAndFooter;
         const isPlainContentControl: boolean = this.documentEditor.selectionModule.isPlainContentControl();
 

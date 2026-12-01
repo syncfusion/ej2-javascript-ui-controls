@@ -3,7 +3,8 @@ import { DocumentEditorContainer } from '../../document-editor-container';
 import { RibbonGroupModel, RibbonItemModel, ItemOrientation, Ribbon } from '@syncfusion/ej2-ribbon';
 import { ItemModel, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { Editor, Selection, SelectionSectionFormat } from '../../../document-editor/implementation';
-import { SectionBreakType } from '../../../document-editor/base/types';
+import { SectionBreakType } from '@syncfusion/ej2-docx-renderer';
+
 import { BeforeItemRenderEventArgs } from '@syncfusion/ej2-dropdowns';
 import { RIBBON_ID } from '../ribbon-base/ribbon-constants';
 
@@ -189,7 +190,6 @@ export class PageSetupGroup extends RibbonGroupBase {
         }
     }
 
-
     private createOrientationDropdown(): RibbonItemModel {
         const orientationItems: ItemModel[] = [
             {
@@ -242,7 +242,6 @@ export class PageSetupGroup extends RibbonGroupBase {
             this.documentEditor.editor.onLandscape();
         }
     }
-
 
     private getCurrentPageSizeType(): string {
         const sectionFormat: SelectionSectionFormat = this.documentEditor.selection.sectionFormat;

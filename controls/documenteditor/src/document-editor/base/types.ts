@@ -456,6 +456,22 @@ export type ListLevelPattern =
      */
     'None';
 /**
+ * Enum for list number alignment (w:lvlJc) type
+ */
+export type ListNumberAlignment =
+    /**
+     * Specifies the list value to be aligned to the left.
+     */
+    'Left' |
+    /**
+     * Specifies the list value to be aligned to the center.
+     */
+    'Center' |
+    /**
+     * Specifies the list value to be aligned to the right.
+     */
+    'Right';
+/**
  * Enum for follow character type
  */
 export type FollowCharacterType =

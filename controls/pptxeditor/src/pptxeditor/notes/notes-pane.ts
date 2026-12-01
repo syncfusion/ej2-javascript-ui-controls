@@ -10,6 +10,7 @@
  */
 
 import { L10n } from '@syncfusion/ej2-base';
+import { isKeyDownHandled } from '../base/keyboard';
 import { NotesEvents, NotesEventName } from './notes-events';
 import { NotesLoadResult, NotesLoader, NotesModel, NotesPaneState, NotesSnapshot, notesToPlainText } from './notes-model';
 import { NotesRenderer } from './notes-renderer';
@@ -215,6 +216,9 @@ export class NotesPane implements NotesPaneModule {
     }
 
     private handleKeyDown(e: KeyboardEvent): void {
+        if (isKeyDownHandled(e, this.host)) {
+            return;
+        }
         if (e.key === 'Escape' && this.model.isVisible()) {
             e.stopPropagation();
             this.hide();

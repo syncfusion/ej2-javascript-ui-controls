@@ -16,11 +16,16 @@
 	"main": "./dist/ej2-documenteditor.umd.min.js",
 	"module": "./index.js",
 	"es2015": "./dist/es6/ej2-documenteditor.es5.js",
+	"sideEffects": [
+		"**/all-modules.js",
+		"**/all-modules/index.js"
+	],
 	"dependencies": {
 		"@syncfusion/ej2-base": "*",
 		"@syncfusion/ej2-buttons": "*",
 		"@syncfusion/ej2-calendars": "*",
 		"@syncfusion/ej2-compression": "*",
+		"@syncfusion/ej2-docx-renderer": "*",
 		"@syncfusion/ej2-dropdowns": "*",
 		"@syncfusion/ej2-file-utils": "*",
 		"@syncfusion/ej2-inputs": "*",

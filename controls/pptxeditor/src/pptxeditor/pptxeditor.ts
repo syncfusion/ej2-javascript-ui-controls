@@ -20,7 +20,7 @@ import {} from './dom-compat';
 
 import { Component, EmitType, Event, Property, createElement, formatUnit, INotifyPropertyChanged, NotifyPropertyChanges } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { IEditorProperties, IEditorEvents, EditorState, EditorError, ThemeVariant, PropertyModel, _IEditorInternalState, CreatedEventArgs, DestroyedEventArgs, LoadProgressEventArgs, DocumentLoadEventArgs, LoadFailedEventArgs, UnsupportedElementEventArgs, ExternalImagePolicy, ChartRenderer, HyperlinkClickEventArgs, SlideChangedEventArgs, ZoomChangedEventArgs } from './base/types';
+import { IEditorProperties, IEditorEvents, EditorState, EditorError, ThemeVariant, PropertyModel, _IEditorInternalState, CreatedEventArgs, DestroyedEventArgs, LoadProgressEventArgs, DocumentLoadEventArgs, LoadFailedEventArgs, UnsupportedElementEventArgs, ExternalImagePolicy, ChartRenderer, HyperlinkClickEventArgs, SlideChangedEventArgs, ZoomChangedEventArgs, PptxEditorKeyDownEventArgs } from './base/types';
 import { acquirePresentationSource, AcquiredPresentation, PresentationLoadError, PresentationLoadErrorCode, PresentationLoadProgress, PresentationSource, PresentationSession, SlideRenderSnapshot, openPresentationSession, DEFAULT_PRESENTATION_SECURITY_LIMITS, LoadUi } from './load';
 import { summarizeSlideContent } from './render/slide-content-status';
 import { DEFAULT_PRESENTATION_TITLE, resolvePresentationTitle } from './title-bar';
@@ -44,12 +44,15 @@ import { NotesPane, NotesPaneModule } from './notes/notes-pane';
 import { NotesSnapshot } from './notes/notes-model';
 import { CurrentSlideChangedEventArgs, CurrentSlideNotesChangedEventArgs, NotesEventName, NotesPaneEventArgs } from './notes/notes-events';
 import { ClipboardPayload, SelectionFontState, clipboardPayloadForSelection, fontStateForSelection } from './semantic/semantic-clipboard';
+import { isKeyDownHandled, notifyKeyDown, registerKeyboardRoot, unregisterKeyboardRoot } from './base/keyboard';
 
-/**
- * OOXML Presentation content type used for blob downloads.
- */
-const PPTX_CONTENT_TYPE: string =
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+/** File MIME types used for original presentation downloads. */
+const PRESENTATION_CONTENT_TYPES: { [extension: string]: string } = {
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    pptm: 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+    potx: 'application/vnd.openxmlformats-officedocument.presentationml.template',
+    potm: 'application/vnd.ms-powerpoint.template.macroEnabled.12'
+};
 
 type ClipboardItemLike = object;
 
@@ -505,6 +508,17 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     @Event()
     public destroyed: EmitType<DestroyedEventArgs>;
+
+    /**
+     * Triggers whenever a key is pressed within the editor, before built-in keyboard actions.
+     * Set `args.isHandled` to `true` to skip editor actions. To prevent browser behavior
+     * or stop propagation, call the corresponding method on `args.event`.
+     *
+     * @event keyDown
+     * @returns {void}
+     */
+    @Event()
+    public keyDown: EmitType<PptxEditorKeyDownEventArgs>;
 
     /**
      * Progress emitted while presentation bytes are acquired.
@@ -967,6 +981,10 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     /** Pending touch-only ribbon selection sync (debounced while handles are dragged). */
     private selectionSyncTimer: number | null = null;
 
+    private readonly onEditorKeyDownCaptureBound: (event: KeyboardEvent) => void = (event: KeyboardEvent): void => {
+        notifyKeyDown(this, event);
+    };
+
     // Stable listener identity for editor-scoped keyboard input.
     private readonly onEditorKeyDownBound: (event: KeyboardEvent) => void = (event: KeyboardEvent): void =>
         this.onEditorKeyDown(event);
@@ -1206,6 +1224,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         document.addEventListener('selectionchange', this.onSelectionChangeBound);
         // Framework wrappers construct the editor before appendTo() supplies a host.
         if (this.element) {
+            registerKeyboardRoot(this.element, this);
+            this.element.addEventListener('keydown', this.onEditorKeyDownCaptureBound, true);
             this.element.addEventListener('keydown', this.onEditorKeyDownBound);
             this.element.addEventListener('touchstart', this.onEditorTouchStartBound, { passive: true });
             this.element.addEventListener('touchend', this.onEditorTouchEndBound, { passive: true });
@@ -1347,6 +1367,10 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         if (!this.element) {
             return;
         }
+
+        registerKeyboardRoot(this.element, this);
+        this.element.addEventListener('keydown', this.onEditorKeyDownCaptureBound, true);
+        this.element.addEventListener('keydown', this.onEditorKeyDownBound);
 
         // Apply root class
         if (!this.element.classList.contains('ej2-pptx-editor')) {
@@ -1818,6 +1842,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             window.clearTimeout(this.selectionSyncTimer);
             this.selectionSyncTimer = null;
         }
+        unregisterKeyboardRoot(this.element);
+        this.element.removeEventListener('keydown', this.onEditorKeyDownCaptureBound, true);
         this.element.removeEventListener('keydown', this.onEditorKeyDownBound);
         this.element.removeEventListener('touchstart', this.onEditorTouchStartBound);
         this.element.removeEventListener('touchend', this.onEditorTouchEndBound);
@@ -3415,6 +3441,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     }
 
     private onEditorKeyDown(event: KeyboardEvent): void {
+        if (isKeyDownHandled(event, this)) {
+            return;
+        }
         if (event.key === 'F5' && !event.ctrlKey && !event.altKey && !event.metaKey && this.hasSlideShowModule) {
             event.preventDefault();
             if (event.shiftKey) {
@@ -3960,7 +3989,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         if (title === DEFAULT_PRESENTATION_TITLE) {
             return DEFAULT_DOWNLOAD_FILE_NAME;
         }
-        if (/\.(pptx|pptm|ppsx|potx)$/i.test(title)) {
+        if (/\.(pptx|pptm|ppsx|potx|potm)$/i.test(title)) {
             return title;
         }
         return title + '.pptx';
@@ -3977,7 +4006,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     private triggerBlobDownload(content: ArrayBuffer, fileName: string): void {
         this.revokePendingDownloadUrl();
 
-        const blob: Blob = new Blob([content], { type: PPTX_CONTENT_TYPE });
+        const extension: string = fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase();
+        const contentType: string = PRESENTATION_CONTENT_TYPES[extension] || PRESENTATION_CONTENT_TYPES.pptx;
+        const blob: Blob = new Blob([content], { type: contentType });
         const url: string = URL.createObjectURL(blob);
         this.pendingDownloadObjectUrl = url;
         this.triggerAnchorDownload(url, fileName);

@@ -1,28 +1,20 @@
 import { Selection } from './selection';
 import {
-    TextAlignment, Underline, HighlightColor, BaselineAlignment, WidthType, Strikethrough, LineSpacingType,
-    CellVerticalAlignment, HeightType, TableAlignment, BiDirectionalOverride, FootEndNoteNumberFormat,
-    FootnoteRestartIndex,
-    FontScriptType,
-    HeaderFooterType,
-    OutlineLevel
-} from '../../base/types';
-import {
-    WSectionFormat, WCharacterFormat, WParagraphFormat, WTableFormat, WRowFormat, WCellFormat, WShading, WColumnFormat
-} from '../format/index';
+    BaselineAlignment, BiDirectionalOverride, CellVerticalAlignment, Dictionary, FontScriptType,
+    FootEndNoteNumberFormat, FootnoteRestartIndex, HeaderFooterType, HeaderFooterWidget, HeaderFooters, HeightType,
+    HighlightColor, ImageElementBox, LineSpacingType, LineStyle, ListTextElementBox, OutlineLevel, PageLayoutHelper, Strikethrough,
+    TableAlignment, TableCellWidget, TableWidget, TextAlignment, TextElementBox, Underline, WAbstractList, WBorder, WBorders,
+    WCellFormat, WCharacterFormat, WColumnFormat, WLevelOverride, WList, WListLevel, WParagraphFormat, WRowFormat, WSectionFormat,
+    WShading, WTableFormat, WidthType
+} from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentHelper, HelperMethods, PageLayoutViewer } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { TableWidget, ImageElementBox, ListTextElementBox, HeaderFooterWidget, HeaderFooters, TableCellWidget, TextElementBox } from '../viewer/page';
+
 import { Editor } from '../index';
 import { EditorHistory } from '../editor-history/index';
 import { ModifiedLevel } from '../editor-history/history-helper';
-import { WList } from '../list/list';
-import { WAbstractList } from '../list/abstract-list';
-import { WListLevel } from '../list/list-level';
-import { WLevelOverride } from '../list/level-override';
-import { Dictionary } from '../../base/dictionary';
-import { LineStyle } from '../../base/types';
-import { WBorder, WBorders } from '../../implementation/format';
+
 /* eslint-disable */
 /**
  * Selection character format implementation
@@ -1334,7 +1326,7 @@ export class SelectionParagraphFormat {
      */
     public get listText(): string {
         let listFormat: string = undefined;
-        const list: WList = this.documentHelper.getListById(this.listId);
+        const list: WList = this.documentHelper && this.documentHelper.owner && this.documentHelper.owner.docxRenderer ? this.documentHelper.owner.docxRenderer.getListById(this.listId) : undefined;
         if (list instanceof WList && this.listLevelNumberIn > -1 && this.listLevelNumberIn < 9) {
             const listLevel: WListLevel = list.getListLevel(this.listLevelNumber);
             if (listLevel instanceof WListLevel) {
@@ -1469,7 +1461,7 @@ export class SelectionParagraphFormat {
                 return;
             }
             if (propertyName === 'listLevelNumber') {
-                editorModule.onApplyListInternal(this.documentHelper.getListById(this.listId), this.listLevelNumber);
+                editorModule.onApplyListInternal(this.documentHelper.owner.docxRenderer.getListById(this.listId), this.listLevelNumber);
             } else {
                 editorModule.onApplyParagraphFormat(propertyName, value, propertyName === 'textAlignment' ? true : false, false);
             }
@@ -1665,11 +1657,11 @@ export class SelectionParagraphFormat {
      * @private
      */
     public getList(): WList {
-        const list: WList = this.documentHelper.getListById(this.listId);
+        const list: WList = this.documentHelper && this.documentHelper.owner && this.documentHelper.owner.docxRenderer ? this.documentHelper.owner.docxRenderer.getListById(this.listId) : undefined;
         if (!isNullOrUndefined(list)) {
             const listAdv: WList = new WList();
             const abstractList: WAbstractList = new WAbstractList();
-            const currentAbstractList: WAbstractList = this.documentHelper.getAbstractListById(list.abstractListId);
+            const currentAbstractList: WAbstractList = this.documentHelper.owner.docxRenderer.getAbstractListById(list.abstractListId);
             const editor: Editor = this.selection.owner.editorModule;
             if (!isNullOrUndefined(currentAbstractList)) {
                 for (let i: number = 0; i < currentAbstractList.levels.length; i++) {
@@ -1703,13 +1695,13 @@ export class SelectionParagraphFormat {
         if ((this.documentHelper.owner.isReadOnlyMode && !this.selection.isInlineFormFillMode()) || !this.documentHelper.owner.isDocumentLoaded || (!isNullOrUndefined(this.selection) && this.selection.checkContentControlLocked(true))) {
             return;
         }
-        const list: WList = this.documentHelper.getListById(this.listId);
+        const list: WList = this.documentHelper && this.documentHelper.owner && this.documentHelper.owner.docxRenderer ? this.documentHelper.owner.docxRenderer.getListById(this.listId) : undefined;
         let collection: Dictionary<number, ModifiedLevel> = undefined;
-        const currentAbstractList: WAbstractList = listAdv ? this.documentHelper.getAbstractListById(listAdv.abstractListId) : undefined;
+        const currentAbstractList: WAbstractList = listAdv ? this.documentHelper.owner.docxRenderer.getAbstractListById(listAdv.abstractListId) : undefined;
         if (!isNullOrUndefined(list) && !isNullOrUndefined(listAdv)
             && !isNullOrUndefined(currentAbstractList) && listAdv.sourceListId === list.listId) {
             const history: EditorHistory = this.documentHelper.owner.editorHistoryModule;
-            const listLevel: WListLevel = this.documentHelper.layout.getListLevel(list, 1);
+            const listLevel: WListLevel = this.documentHelper.owner.docxRenderer.layout.getListLevel(list, 1);
             this.selection.owner.isLayoutEnabled = false;
             this.documentHelper.owner.editorModule.setOffsetValue(this.selection);
             if (history) {
@@ -1720,12 +1712,12 @@ export class SelectionParagraphFormat {
                 history.applyListChanges(this.selection, collection);
             }
             this.selection.owner.isLayoutEnabled = true;
-            this.documentHelper.renderedLists.clear();
-            this.documentHelper.renderedLevelOverrides = [];
+            this.documentHelper.owner.docxRenderer.renderedLists.clear();
+            this.documentHelper.owner.docxRenderer.renderedLevelOverrides = [];
             if (isListDialog) {
-                this.documentHelper.layout.clearInvalidList(listAdv);
+                this.documentHelper.owner.docxRenderer.layout.clearInvalidList(listAdv);
             }
-            this.documentHelper.layout.layoutWholeDocument();
+            this.documentHelper.owner.documentHelper.layoutWholeDocument();
             this.documentHelper.owner.editorModule.updateSelectionTextPosition(false);
             if (history && history.currentBaseHistoryInfo) {
                 if (history.currentBaseHistoryInfo.modifiedProperties.length > 0) {
@@ -1739,8 +1731,8 @@ export class SelectionParagraphFormat {
             if (!isNullOrUndefined(currentAbstractList) && this.documentHelper.abstractLists.indexOf(currentAbstractList) === -1) {
                 this.documentHelper.abstractLists.push(currentAbstractList);
             }
-            if (this.documentHelper.lists.indexOf(listAdv) === -1) {
-                this.documentHelper.lists.push(listAdv);
+            if (this.documentHelper.owner.docxRenderer.lists.indexOf(listAdv) === -1) {
+                this.documentHelper.owner.docxRenderer.lists.push(listAdv);
             }
             //currentAbstractList.listType = 'Numbering';
             this.selection.owner.isLayoutEnabled = true;
@@ -1799,7 +1791,6 @@ export class SelectionHeaderFooter {
         return this.linkToPreviousIn;
     }
 
-
     constructor(selection?: Selection) {
         this.selection = selection;
     }
@@ -1820,7 +1811,6 @@ export class SelectionHeaderFooter {
             }
         }
     }
-
 
     private getPropertyvalue(propertyName: string): Object {
         if (propertyName == "linkToPrevious") {
@@ -2343,7 +2333,7 @@ export class SelectionSectionFormat {
         }
         this.breakCode = format.breakCode;
         if (this.selection.owner.enableHeaderAndFooter) {
-            let headerFootersColletion: HeaderFooters[] = this.selection.documentHelper.headersFooters;
+            let headerFootersColletion: HeaderFooters[] = this.selection.documentHelper.owner.docxRenderer.headersFooters;
             let headerFooterWidget: HeaderFooterWidget;
             if (this.selection.start.paragraph.containerWidget instanceof TableCellWidget) {
                 headerFooterWidget = this.selection.getContainerWidget(this.selection.start.paragraph.containerWidget) as HeaderFooterWidget;
@@ -2362,7 +2352,7 @@ export class SelectionSectionFormat {
                 this.firstPageFooter.linkToPrevious = false;
             }
             else if (headerFootersColletion[sectionIndex]) {
-                let index: number = (this.selection.viewer as PageLayoutViewer).getHeaderFooter(headerFooterType);
+                let index: number = (this.selection.owner.docxRenderer.viewer as PageLayoutHelper).getHeaderFooter(headerFooterType);
                 let headerFooterWidget: HeaderFooterWidget = headerFootersColletion[sectionIndex][index];
                 if (isNullOrUndefined(headerFooterWidget)) {
                     isLinkedToPrevious = true;
@@ -2623,7 +2613,7 @@ export class SelectionSectionFormat {
         this.differentOddAndEvenPagesIn = undefined;
         this.selection = undefined;
         this.bidi = undefined;
-        this.pageStartingNumberIn = undefined;
+        this.pageStartingNumber = undefined;
         this.restartPageNumberingIn = undefined;
         this.endnoteNumberFormatIn = undefined;
         this.footNoteNumberFormatIn = undefined;

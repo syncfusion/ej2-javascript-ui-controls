@@ -2,13 +2,14 @@ import { createElement, L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { DocumentEditor } from '../../document-editor';
 import { DocumentHelper } from '../viewer';
-import { FieldElementBox, ElementBox, TextFormField } from '../viewer/page';
+import { ElementBox, FieldElementBox, TextFormField, TextFormFieldType } from '@syncfusion/ej2-docx-renderer';
+
 import { NumericTextBox, NumericFocusEventArgs, NumericBlurEventArgs, ChangeEventArgs as NumericChangeEventArgs, TextBox } from '@syncfusion/ej2-inputs';
 import { DropDownList, ComboBox, ChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { DialogUtility } from '@syncfusion/ej2-popups';
-import { TextFormFieldType } from '../../base/types';
-import { HelperMethods } from '../editor/editor-helper';
+
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
+import { HelperMethods } from '../index';
 
 /**
  * Form field text dialog is used to modify the value in text form field.

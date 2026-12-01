@@ -2,7 +2,31 @@
 
 ## [Unreleased]
 
-## 35.2.13 (2026-11-24)
+## 35.2.15 (2026-12-01)
+
+### GanttChart
+
+#### Features
+
+**Introduced S-Curve for Project Performance Visualization**
+
+S-Curve provides a visual representation of cumulative project progress and duration over time within the Gantt Chart. It enables project performance analysis by comparing earned progress against planned duration throughout the project schedule.
+
+To use this feature, inject the `SCurve` module using `Gantt.Inject(SCurve)` and enable it through the `sCurveSettings.visible` property. Configure one or more datasets through the `sCurveSettings.dataSet` collection to display **Progress** and **Duration** S-Curves. You can also customize S-Curve tooltips using the `tooltipSettings.sCurve` property and include S-Curves in PDF export output for project reporting.
+
+**Introduced Progress Line Support**
+
+Progress Line enables users to visualize project progress against a specified status date by displaying a graphical progress indicator across the Gantt timeline. This helps identify whether tasks are progressing as planned and provides better visibility into project schedule performance.
+
+To use this feature, inject the `ProgressLine` module using `Gantt.Inject(ProgressLine)` and enable it through the `progressLine` property. You can configure the status date and customize the appearance of the progress line through the `statusDate`, `lineColor`, and `lineWidth` properties.
+
+**Introduced Segment Tooltip Support**
+
+Segment Tooltip provides detailed information for individual task segments when hovering over a segment. This improves task visibility and helps users quickly understand segment-specific details without additional interaction.
+
+To use this feature, enable the `showSegmentTooltip` through the `tooltipSettings` property.
+
+## 35.2.14 (2026-11-26)
 
 ### GanttChart
 

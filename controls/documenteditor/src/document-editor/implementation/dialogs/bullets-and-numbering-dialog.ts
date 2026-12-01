@@ -1,10 +1,7 @@
 import { createElement, isNullOrUndefined, L10n } from '@syncfusion/ej2-base';
 import { Tab, SelectingEventArgs } from '@syncfusion/ej2-navigations';
-import { ListLevelPattern } from '../../base/types';
-import { WList } from '../list/list';
-import { WAbstractList } from '../list/abstract-list';
-import { WListLevel } from '../list/list-level';
-import { WListFormat } from '../../implementation/format/list-format';
+import { ListLevelPattern, WAbstractList, WList, WListFormat, WListLevel } from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentHelper } from '../viewer';
 /**
  * The Bullets and Numbering dialog is used to apply list format for a paragraph style.
@@ -359,9 +356,9 @@ export class BulletsAndNumberingDialog {
      * @returns {void}
      */
     public onOkButtonClick = (): void => {
-        if (this.documentHelper.owner.documentHelper.lists.length > 0) {
+        if (this.documentHelper.owner.docxRenderer.lists.length > 0) {
             /* eslint-disable-next-line max-len */
-            this.listFormat.list.listId = this.documentHelper.owner.documentHelper.lists[this.documentHelper.owner.documentHelper.lists.length - 1].listId + 1;
+            this.listFormat.list.listId = this.documentHelper.owner.docxRenderer.lists[this.documentHelper.owner.docxRenderer.lists.length - 1].listId + 1;
             this.listFormat.listId = this.listFormat.list.listId;
         } else {
             this.listFormat.list.listId = 0;

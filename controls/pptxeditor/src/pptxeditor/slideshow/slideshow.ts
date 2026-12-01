@@ -18,6 +18,7 @@
  */
 
 import { PptxEditor } from '../pptxeditor';
+import { notifyKeyDownForTarget, registerKeyboardRoot, unregisterKeyboardRoot } from '../base/keyboard';
 import { FullscreenManager } from './fullscreen-manager';
 import { PresenterView } from './presenter-view';
 import { notesToPlainText, NotesSnapshot } from '../notes/notes-model';
@@ -94,7 +95,7 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
     public constructor(parent: PptxEditor) {
         this.parent = parent;
         this.events = new SlideShowEvents(parent);
-        this.navigation = new SlideShowNavigation(this);
+        this.navigation = new SlideShowNavigation(this, notifyKeyDownForTarget);
     }
 
     /**
@@ -188,8 +189,11 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
             this.fullscreen.exit();
             this.fullscreen = null;
         }
-        if (this.root && this.root.parentNode) {
-            this.root.parentNode.removeChild(this.root);
+        if (this.root) {
+            unregisterKeyboardRoot(this.root);
+            if (this.root.parentNode) {
+                this.root.parentNode.removeChild(this.root);
+            }
         }
         this.root = this.stage = this.controls = this.counterEl = this.endScreen = this.live = this.toastEl = null;
         this.parent.goToSlide(last);
@@ -599,6 +603,7 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
         this.controls = root.querySelector('.ej2-pptx-slideshow__controls');
         this.counterEl = root.querySelector('.ej2-pptx-slideshow__counter');
         this.root = root;
+        registerKeyboardRoot(root, this.parent);
         document.body.appendChild(root);
     }
 }

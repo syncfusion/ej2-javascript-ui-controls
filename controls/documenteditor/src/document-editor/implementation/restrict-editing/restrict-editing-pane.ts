@@ -1,12 +1,13 @@
-import { LayoutViewer, EditRangeStartElementBox, DocumentHelper } from '../viewer';
+import { LayoutViewer, DocumentHelper } from '../viewer';
 import { createElement, L10n, isNullOrUndefined, updateCSSText } from '@syncfusion/ej2-base';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { AddUserDialog } from './add-user-dialog';
 import { EnforceProtectionDialog, UnProtectDocumentDialog } from './enforce-protection-dialog';
-import { ProtectionType } from '../../base/types';
-import { Base64 } from '../editor/editor-helper';
+import { ProtectionType, EditRangeStartElementBox } from '@syncfusion/ej2-docx-renderer';
+
 import { ListView } from '@syncfusion/ej2-lists';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
+import { Base64 } from '../index';
 /**
  * @private
  * @param {any} args - Specifies the args
@@ -282,7 +283,7 @@ export class RestrictEditing {
             this.stopProtectionDiv.style.display = 'none';
             this.restrictPaneWholeDiv.style.display = 'block';
         }
-        switch (this.documentHelper.protectionType) {
+        switch (this.documentHelper.owner.docxRenderer.protectionType) {
             case 'ReadOnly':
                 this.stopReadOnlyOptions.style.display = 'block';
                 break;
@@ -316,6 +317,7 @@ export class RestrictEditing {
     }
     private changeHighlightOptions (): void {
         this.documentHelper.owner.documentEditorSettings.highlightEditableRanges = this.highlightCheckBox.checked;
+        this.documentHelper.owner.docxRenderer.documentEditorSettings.highlightEditableRanges = this.documentHelper.owner.documentEditorSettings.highlightEditableRanges
         setTimeout((): void => {
             if(this.documentHelper) {
                 this.documentHelper.owner.focusIn();
@@ -324,11 +326,11 @@ export class RestrictEditing {
     }
     /* eslint-disable @typescript-eslint/no-explicit-any */
     private enableFormatting(args: any): void {
-        this.documentHelper.restrictFormatting = !args.checked;
+        this.documentHelper.owner.docxRenderer.restrictFormatting = !args.checked;
     }
     private stopProtectionTriggered(args: any): void {
-        if ((isNullOrUndefined(this.documentHelper.saltValue) || this.documentHelper.saltValue === '')
-            && (isNullOrUndefined(this.documentHelper.hashValue) || this.documentHelper.hashValue === '')) {
+        if ((isNullOrUndefined(this.documentHelper.owner.docxRenderer.saltValue) || this.documentHelper.owner.docxRenderer.saltValue === '')
+            && (isNullOrUndefined(this.documentHelper.owner.docxRenderer.hashValue) || this.documentHelper.owner.docxRenderer.hashValue === '')) {
             this.documentHelper.owner.editorModule.unProtectDocument();
             return;
         }
@@ -436,8 +438,8 @@ export class RestrictEditing {
         // if (!this.isAddUser) {
         //     this.protectionType = this.documentHelper.protectionType;
         // }
-        this.allowFormat.checked = !this.documentHelper.restrictFormatting;
-        switch (this.documentHelper.protectionType) {
+        this.allowFormat.checked = !this.documentHelper.owner.docxRenderer.restrictFormatting;
+        switch (this.documentHelper.owner.docxRenderer.protectionType) {
             case 'ReadOnly':
                 this.protectionTypeDrop.value = 'Read only';
                 break;
@@ -456,7 +458,7 @@ export class RestrictEditing {
         this.addedUser.enablePersistence = true;
         this.addedUser.dataSource = this.usersCollection.slice();
         this.addedUser.dataBind();
-        this.showStopProtectionPane(this.documentHelper.isDocumentProtected);
+        this.showStopProtectionPane(this.documentHelper.owner.docxRenderer.isDocumentProtected);
     }
     public navigateNextRegion(): void {
         this.documentHelper.selection.navigateToNextEditingRegion();

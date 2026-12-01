@@ -2079,7 +2079,7 @@ export class PivotChart {
     }
 
     private beforePrint(args: IPrintEventArgs): void {
-        this.parent.trigger(events.beforePrint, args);
+        this.parent.trigger(events.chartBeforePrint, args);
     }
 
     private animationComplete(args: IAnimationCompleteEventArgs): void {

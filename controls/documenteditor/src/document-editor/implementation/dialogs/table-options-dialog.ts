@@ -2,10 +2,10 @@
 import { Dialog } from '@syncfusion/ej2-popups';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
-import { WTableFormat } from '../index';
 import { isNullOrUndefined, L10n, createElement } from '@syncfusion/ej2-base';
 import { SelectionTableFormat } from '../index';
-import { TableWidget } from '../viewer/page';
+import { TableWidget, WTableFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { CellOptionsDialog } from './index';
 import { DocumentHelper } from '../viewer';
 
@@ -212,7 +212,7 @@ export class TableOptionsDialog {
     private applySubTableOptionsHelper(tableFormat: WTableFormat, ownerTable: TableWidget): void {
         if(isNullOrUndefined(ownerTable)) {
             ownerTable = this.documentHelper.selection.start.currentWidget.paragraph.associatedCell.ownerTable;
-            ownerTable = ownerTable.combineWidget(this.documentHelper.owner.viewer) as TableWidget;
+            ownerTable = ownerTable.combineWidget(this.documentHelper.owner.docxRenderer.viewer) as TableWidget;
         }
         const currentTableFormat: WTableFormat = ownerTable.tableFormat;
         if (!isNullOrUndefined(this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo)) {

@@ -1821,6 +1821,12 @@ export interface PivotViewModel extends ComponentModel{
     printComplete?: EmitType<object>;
 
     /**
+     * @event chartBeforePrint
+     * @hidden
+     */
+    chartBeforePrint?: EmitType<IPrintEventArgs>;
+
+    /**
      * @event animationComplete
      * @hidden
      */

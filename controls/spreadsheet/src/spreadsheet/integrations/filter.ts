@@ -2583,12 +2583,50 @@ export class Filter {
         return value;
     }
 
-    private beforeInsertHandler(args: { index: number, model: ColumnModel[], activeSheetIndex: number, modelType: string }): void {
-        if (args.modelType === 'Column') {
-            const sheetIdx: number = isUndefined(args.activeSheetIndex) ? this.parent.activeSheetIndex : args.activeSheetIndex;
+    private beforeInsertHandler(args: { index: number, model: ColumnModel[], activeSheetIndex: number, modelType: string,
+        filterPredicates?: PredicateModel[], filterRange?: { useFilterRange: boolean, range: number[], allowHeaderFilter?: boolean },
+        skipRefresh?: boolean }): void {
+        const sheetIdx: number = isUndefined(args.activeSheetIndex) ? this.parent.activeSheetIndex : args.activeSheetIndex;
+        if (args.modelType === 'Row') {
+            if (args.filterRange) {
+                this.filterRange.set(sheetIdx, {
+                    useFilterRange: args.filterRange.useFilterRange,
+                    range: args.filterRange.range.slice(),
+                    allowHeaderFilter: args.filterRange.allowHeaderFilter
+                });
+                const filterColl: PredicateModel[] = [];
+                if (args.filterPredicates && args.filterPredicates.length) {
+                    args.filterPredicates.forEach((predicate: PredicateModel) => {
+                        filterColl.push(Object.assign({}, predicate));
+                    });
+                }
+                this.filterCollection.set(sheetIdx, filterColl);
+                if (sheetIdx === this.parent.activeSheetIndex) {
+                    if (filterColl.length) {
+                        this.reapplyFilterHandler(true, true);
+                        args.skipRefresh = true;
+                    } else {
+                        this.refreshFilterRange(undefined, false, sheetIdx);
+                    }
+                }
+                return;
+            }
+            if (this.filterRange.has(sheetIdx)) {
+                const range: number[] = this.filterRange.get(sheetIdx).range;
+                const insertCount: number = args.model.length;
+                if (args.index <= range[0]) {
+                    range[0] += insertCount;
+                    range[2] += insertCount;
+                } else if (args.index <= range[2]) {
+                    range[2] += insertCount;
+                }
+            }
+        } else if (args.modelType === 'Column') {
             if (this.filterRange.size && this.filterRange.has(sheetIdx)) {
                 const range: number[] = this.filterRange.get(sheetIdx).range;
-                if (this.isFilterCell(sheetIdx, range[0], args.index) || args.index < range[1]) {
+                const isDeletedColumnRestore: boolean = !!(args.filterPredicates && args.filterPredicates.length);
+                if (this.isFilterCell(sheetIdx, range[0], args.index) || args.index < range[1] ||
+                    (isDeletedColumnRestore && args.index === range[3] + 1)) {
                     range[3] += args.model.length;
                     if (args.index <= range[1]) {
                         range[1] += args.model.length;
@@ -2605,6 +2643,16 @@ export class Filter {
                                 sortCollection.columnIndex += args.model.length;
                             }
                         });
+                    }
+                    if (isDeletedColumnRestore) {
+                        const filterColl: PredicateModel[] = this.filterCollection.get(sheetIdx);
+                        args.filterPredicates.forEach((predicate: PredicateModel) => {
+                            filterColl.push(Object.assign({}, predicate));
+                        });
+                        if (sheetIdx === this.parent.activeSheetIndex) {
+                            this.reapplyFilterHandler(true, true);
+                            args.skipRefresh = true;
+                        }
                     }
                 }
             }
@@ -2627,7 +2675,38 @@ export class Filter {
         }
     }
 
-    private beforeDeleteHandler(args: { start: number, end: number, modelType: string, refreshSheet?: boolean }): void {
+    private beforeDeleteHandler(args: { start: number, end: number, modelType: string, refreshSheet?: boolean,
+        deletedPredicates?: PredicateModel[], deletedFilterRange?: { useFilterRange: boolean, range: number[],
+            allowHeaderFilter?: boolean } }): void {
+        const sheetIdx: number = this.parent.activeSheetIndex;
+        if (args.modelType === 'Row') {
+            if (!this.filterRange.has(sheetIdx)) {
+                return;
+            }
+            const filterOption: { useFilterRange: boolean, range: number[], allowHeaderFilter?: boolean } = this.filterRange.get(sheetIdx);
+            const range: number[] = filterOption.range;
+            const deleteCount: number = args.end - args.start + 1;
+            if (args.end < range[0]) {
+                range[0] -= deleteCount;
+                range[2] -= deleteCount;
+            } else if (args.start <= range[0] && args.end >= range[0]) {
+                args.deletedFilterRange = {
+                    useFilterRange: filterOption.useFilterRange,
+                    range: range.slice(),
+                    allowHeaderFilter: filterOption.allowHeaderFilter
+                };
+                const predicates: PredicateModel[] = this.filterCollection.get(sheetIdx);
+                if (predicates && predicates.length) {
+                    args.deletedPredicates = predicates.map((predicate: PredicateModel) => Object.assign({}, predicate));
+                }
+                this.removeFilter(sheetIdx, true, true);
+                args.refreshSheet = true;
+            } else if (args.start <= range[2]) {
+                const overlapEnd: number = Math.min(args.end, range[2]);
+                range[2] -= overlapEnd - args.start + 1;
+            }
+            return;
+        }
         if (args.modelType === 'Column') {
             const sheetIdx: number = this.parent.activeSheetIndex;
             if (this.filterRange.size && this.filterRange.has(sheetIdx)) {
@@ -2655,6 +2734,8 @@ export class Filter {
                         }
                         else if (args.start <= colIdx && args.end >= colIdx) {
                             isPredicateRemoved = true;
+                            if (!args.deletedPredicates) { args.deletedPredicates = []; }
+                            args.deletedPredicates.unshift(Object.assign({}, filterCollection[i as number]));
                             filterCollection.splice(i, 1);
                         }
                     }

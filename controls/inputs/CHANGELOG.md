@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.15 (2026-12-01)
+
+### NumericTextBox
+
+#### Bug Fixes
+
+- `#I889369` - Resolved an issue where Angular NumericTextBox with enablePersistence did not retain the latest entered value after page reload or navigation.
+
 ## 35.2.14 (2026-11-26)
 
 ### TextBox

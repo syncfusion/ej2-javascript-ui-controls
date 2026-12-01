@@ -2428,6 +2428,8 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
         var contentTypes = rejectForbiddenXml(contentTypesBytes);
         contentTypesBytes = null;
         if (contentTypes.indexOf('presentationml.presentation.main+xml') < 0 &&
+            contentTypes.indexOf('presentationml.slideshow.main+xml') < 0 &&
+            contentTypes.indexOf('presentationml.template.main+xml') < 0 &&
             contentTypes.indexOf('ms-powerpoint.presentation.macroEnabled.main+xml') < 0 &&
             contentTypes.indexOf('ms-powerpoint.slideshow.macroEnabled.main+xml') < 0 &&
             contentTypes.indexOf('ms-powerpoint.template.macroEnabled.main+xml') < 0) {

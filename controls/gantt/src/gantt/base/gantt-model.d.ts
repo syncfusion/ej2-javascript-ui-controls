@@ -705,7 +705,8 @@ export interface GanttModel extends ComponentModel{
     /**
      * Configures the progress line settings of the Gantt chart.
      * The progress line indicates task progress against a specified status date.
-     * It is displayed only when a valid `statusDate` is provided and the `ProgressLine` module is injected.
+     * It is displayed only when a valid `statusDate` is provided and the
+     * `ProgressLine` module is injected.
      *
      * @default {}
      */

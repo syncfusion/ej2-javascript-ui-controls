@@ -1195,6 +1195,9 @@ export class PivotFieldList extends Component<HTMLElement> implements INotifyPro
     public onPropertyChanged(newProp: PivotFieldListModel, oldProp: PivotFieldListModel): void {
         let requireRefresh: boolean = false;
         for (const prop of Object.keys(newProp)) {
+            if (prop === 'dataSourceSettings' && PivotUtil.isValueInstanceIdOnlyUpdate(newProp.dataSourceSettings)) {
+                continue;
+            }
             switch (prop) {
             case 'locale':
                 if (!this.isPopupView) {
@@ -1650,6 +1653,13 @@ export class PivotFieldList extends Component<HTMLElement> implements INotifyPro
         const isSorted: boolean = Object.keys(pivot.lastSortInfo).length > 0 ? true : false;
         const isAggChange: boolean = Object.keys(pivot.lastAggregationInfo).length > 0 ? true : false;
         const isFiltered: boolean = Object.keys(pivot.lastFilterInfo).length > 0 ? true : false;
+        const pivotView: PivotView = pivot.pivotGridModule || pivot.staticPivotGridModule;
+        if (pivotView && pivotView.toolbarModule && (isTreeViewRefresh || isCalcChange || isSorted || isAggChange || isFiltered) &&
+            pivotView.toolbarModule.action !== 'New' && pivotView.toolbarModule.action !== 'Load' &&
+            pivotView.toolbarModule.action !== 'Remove' &&
+            (!pivot.allowDeferLayoutUpdate || !pivotView.pivotDeferLayoutUpdate)) {
+            pivotView.isModified = true;
+        }
         const args: EnginePopulatingEventArgs = {
             dataSourceSettings: PivotUtil.getClonedDataSourceSettings(pivot.dataSourceSettings)
         };

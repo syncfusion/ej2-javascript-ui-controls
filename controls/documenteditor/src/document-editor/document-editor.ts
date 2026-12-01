@@ -1,18 +1,17 @@
-import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, Event, ModuleDeclaration, ChildProperty, classList, Complex, formatUnit, updateCSSText } from '@syncfusion/ej2-base';
+import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, Event, Observer, ModuleDeclaration, ChildProperty, classList, Complex, formatUnit, updateCSSText } from '@syncfusion/ej2-base';
 import { isNullOrUndefined, L10n, EmitType, Browser, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { Save } from '@syncfusion/ej2-file-utils';
-import { DocumentChangeEventArgs, ViewChangeEventArgs, ZoomFactorChangeEventArgs, StyleType, WStyle, BeforePaneSwitchEventArgs, LayoutType, FormFieldFillEventArgs, FormFieldData, WebMcpTool, WebMcpToolExecuteEventArgs } from './index';
-import { SelectionChangeEventArgs, RequestNavigateEventArgs, ContentChangeEventArgs, DocumentEditorKeyDownEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, CommentDeleteEventArgs, RevisionActionEventArgs, BeforeFileOpenArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, XmlHttpRequestHandler, beforeXmlHttpRequestSend } from './index';
-import { LayoutViewer, PageLayoutViewer, WebLayoutViewer, BulletsAndNumberingDialog } from './index';
-import { Print, SearchResultsChangeEventArgs, SelectionWidgetInfo, Dictionary, ElementBox } from './index';
-import { Page, BodyWidget, ParagraphWidget } from './index';
-import { WSectionFormat, WParagraphFormat, WCharacterFormat } from './index';
-import { SfdtReader } from './index';
+import { DocumentChangeEventArgs, ViewChangeEventArgs, ZoomFactorChangeEventArgs, StyleType, BeforePaneSwitchEventArgs, LayoutType, FormFieldFillEventArgs, FormFieldData, WebMcpTool, WebMcpToolExecuteEventArgs } from './index';
+import { SelectionChangeEventArgs, RequestNavigateEventArgs, ContentChangeEventArgs, DocumentEditorKeyDownEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, CommentDeleteEventArgs, RevisionActionEventArgs, BeforeFileOpenArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, XmlHttpRequestHandler } from './index';
+import { Dictionary, WStyle, DocumentCanvasElement, SelectionWidgetInfo, Widget, BlockWidget } from '@syncfusion/ej2-docx-renderer';
+import { LayoutViewer, PageLayoutViewer, WebLayoutViewer } from './index';
+import { Print, SearchResultsChangeEventArgs, BulletsAndNumberingDialog  } from './index';
+import { BodyWidget, CheckBoxFormField, CommentCharacterElementBox, CommentElementBox, ContentControl, DocxRenderer, DropDownFormField, ElementBox, FieldElementBox, FootNoteWidget, HeaderFooterWidget, HeaderFooters, IWidget, ImageElementBox, LineWidget, Page, PageLayoutHelper, ParagraphWidget, SfdtReader, TextElementBox, TextFormField, WebLayoutHelper } from '@syncfusion/ej2-docx-renderer';
+import { WSectionFormat, WParagraphFormat, WCharacterFormat, BookmarkElementBox } from '@syncfusion/ej2-docx-renderer';
 import { Selection } from './index';
-import { TextPosition } from './index';
+import { TextPosition, CollaborativeEditingEventArgs, ContextElementInfo } from './index';
 import { Editor, EditorHistory } from './index';
-import { WStyles } from './index';
-import { HeaderFooters } from './index';
+import { WStyles, TextFormFieldInfo, CheckBoxFormFieldInfo, DropDownFormFieldInfo, WParagraphStyle, WList, WCharacterStyle, ExternalFontInfo} from '@syncfusion/ej2-docx-renderer';
 import { Search } from './index';
 import { OptionsPane } from './index';
 import { XmlPane } from './index';
@@ -28,19 +27,18 @@ import { TablePropertiesDialog, BordersAndShadingDialog, CellOptionsDialog, Tabl
 import { SpellChecker } from './implementation/spell-check/spell-checker';
 import { SpellCheckDialog } from './implementation/dialogs/spellCheck-dialog';
 import { DocumentEditorModel, ServerActionSettingsModel, DocumentEditorSettingsModel, FormFieldSettingsModel, CollaborativeEditingSettingsModel, DocumentSettingsModel, AutoResizeSettingsModel, RevisionSettingsModel, OpenAsyncSettingsModel, CommentSettingsModel, DocumentEditorWebMcpSettingsModel } from './document-editor-model';
-import { CharacterFormatProperties, ParagraphFormatProperties, SectionFormatProperties, DocumentHelper, listsProperty, abstractListsProperty } from './index';
+import { SectionFormatProperties, DocumentHelper, listsProperty, abstractListsProperty } from './index';
 import { PasteOptions } from './index';
-import { CommentReviewPane, CheckBoxFormFieldDialog, DropDownFormField, TextFormField, CheckBoxFormField, FieldElementBox, TextFormFieldInfo, CheckBoxFormFieldInfo, DropDownFormFieldInfo, ContextElementInfo, CollaborativeEditing, CollaborativeEditingEventArgs, Operation, ProtectionInfo, BaseHistoryInfo, WParagraphStyle, WList, WCharacterStyle, CollaborativeEditingHandler, ActionInfo, ExternalFontInfo, CommentPane, CommentView } from './implementation/index';
+import { CommentReviewPane, CheckBoxFormFieldDialog, CollaborativeEditing, Operation, ProtectionInfo, BaseHistoryInfo, CollaborativeEditingHandler, ActionInfo, CommentPane, CommentView, HelperMethods } from './implementation/index';
 import { TextFormFieldDialog } from './implementation/dialogs/form-field-text-dialog';
 import { DropDownFormFieldDialog } from './implementation/dialogs/form-field-drop-down-dialog';
-import { FormFillingMode, TrackChangeEventArgs, ServiceFailureArgs, ImageFormat, ProtectionType, ContentControlInfo, ServerActionType, CommentInfo, CommentProperties } from './base';
+import { FormFillingMode, TrackChangeEventArgs, ServiceFailureArgs, ImageFormat, ProtectionType, ContentControlInfo, ServerActionType, CommentInfo, CommentProperties, BaselineAlignment, contentChangeEvent, trackChanges, documentChangeEvent, selectionChangeEvent, internalZoomFactorChange, zoomFactorChangeEvent, internalOptionPaneChange, beforeFieldFillEvent, afterFieldFillEvent, beforecontentControlFillEvent, viewChangeEvent, internalviewChangeEvent, customContextMenuSelectEvent, customContextMenuBeforeOpenEvent, beforeXmlHttpRequestSend, internalDocumentEditorSettingsChange, aftercontentControlFillEvent, serviceFailureEvent, documentLoadFailedEvent } from './base/index';
 import { TrackChangesPane } from './implementation/track-changes/track-changes-pane';
-import { RevisionCollection } from './implementation/track-changes/track-changes';
-import { CommentCharacterElementBox, CommentElementBox, ContentControl, FootNoteWidget, HeaderFooterWidget, IWidget, ImageElementBox, LineWidget, TextElementBox } from './implementation/viewer/page';
-import { internalZoomFactorChange, contentChangeEvent, documentChangeEvent, selectionChangeEvent, zoomFactorChangeEvent, beforeFieldFillEvent, afterFieldFillEvent, serviceFailureEvent, viewChangeEvent, customContextMenuSelectEvent, customContextMenuBeforeOpenEvent, internalviewChangeEvent, internalDocumentEditorSettingsChange, trackChanges, internalOptionPaneChange, documentLoadFailedEvent, beforecontentControlFillEvent, aftercontentControlFillEvent } from './base/constants';
-import { Optimized, Regular, HelperMethods } from './index';
+import { Revision, RevisionCollection } from './implementation/track-changes/track-changes';
+import { DocxRevision, RevisionBase, WRowFormat } from '@syncfusion/ej2-docx-renderer';
+
+import { Optimized, Regular, CharacterFormatProperties, ParagraphFormatProperties} from '@syncfusion/ej2-docx-renderer';
 import { ColumnsDialog } from './implementation/dialogs/columns-dialog';
-import { DocumentCanvasElement } from './implementation/viewer/document-canvas';
 import { ZipArchiveItem, ZipArchive } from '@syncfusion/ej2-compression';
 import { Ruler } from './implementation/ruler/index';
 import { TabDialog } from './implementation/dialogs/tab-dialog';
@@ -53,6 +51,7 @@ import { PicContentControlDialog } from './implementation/dialogs/pic-contentCon
 import { DialogUtility, hideSpinner, showSpinner, OpenEventArgs } from '@syncfusion/ej2-popups';
 import { BeforePasteEventArgs, Comment, ContentControlFillEventArgs, DocumentLoadFailedEventArgs, registerWebMcpTools, UnsupportedBorderStyleClickEventArgs } from './base/events-helper';
 import { TextBoxDialog } from './implementation/dialogs/text-box-dialog';
+
 /**
  * The `DocumentEditorSettings` module is used to provide the customize property of Document Editor.
  */
@@ -443,7 +442,6 @@ export class RevisionSettings extends ChildProperty<RevisionSettings> {
     public deletedRowColor: string;
 }
 
-
 /**
  * Gets or sets the asynchronous page loading settings for the document.
  */
@@ -528,10 +526,15 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public set enableHeaderAndFooter(value: boolean) {
         this.enableHeaderFooterIn = value;
+        if (this.docxRenderer && this.docxRenderer.editorProperties) {
+            this.docxRenderer.editorProperties.enableHeaderAndFooter = value;
+        }
         if (!value && this.selectionModule && this.selectionModule.isWebLayout) {
             this.selectionModule.isWebLayout = false;
         }
-        this.viewer.updateScrollBars();
+        if (this.viewer) {
+            this.viewer.updateScrollBars();
+        }
     }
 
     /**
@@ -550,7 +553,15 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public isShiftingEnabled: boolean = false;
+    public get isShiftingEnabled(): boolean {
+        return this.docxRenderer ? this.docxRenderer.isShiftingEnabled : false;
+    }
+    public set isShiftingEnabled(value: boolean) {
+        if (this.docxRenderer) {
+            this.docxRenderer.isShiftingEnabled = value;
+        }
+    }
+
     /**
      * @private
      */
@@ -571,7 +582,14 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public isLayoutEnabled: boolean = true;
+    public get isLayoutEnabled(): boolean {
+        return this.docxRenderer ? this.docxRenderer.isLayoutEnabled : false;
+    }
+    public set isLayoutEnabled(value: boolean) {
+        if (this.docxRenderer) {
+            this.docxRenderer.isLayoutEnabled = value;
+        }
+    }
     /**
      * @private
      */
@@ -583,7 +601,14 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public isTableMarkerDragging: boolean = false;
+    public get isTableMarkerDragging(): boolean {
+        return this.docxRenderer && this.docxRenderer.editorProperties ? this.docxRenderer.editorProperties.isTableMarkerDragging : false;
+    }
+    public set isTableMarkerDragging(value: boolean) {
+        if (this.docxRenderer && this.docxRenderer.editorProperties) {
+            this.docxRenderer.editorProperties.isTableMarkerDragging = value;
+        }
+    }
     /**
      * @private
      */
@@ -591,7 +616,21 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public parser: SfdtReader = undefined;
+    public get parser(): SfdtReader {
+        const parser: SfdtReader = this.docxRenderer ? this.docxRenderer.parser : undefined;
+        if (!isNullOrUndefined(parser) && isNullOrUndefined(parser.revisionFactory)) {
+            parser.revisionFactory = (source: DocxRevision): Revision => {
+                return Revision.fromDocxRevision(source, this);
+            };
+        }
+        return parser;
+    }
+
+    public set parser(value: SfdtReader) {
+        if (this.docxRenderer) {
+            this.docxRenderer.parser = value;
+        }
+    }
     /**
      * @private
      */
@@ -603,7 +642,14 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public skipSettingsOps: boolean = false;
+    public get skipSettingsOps(): boolean {
+        return this.docxRenderer ? this.docxRenderer.skipSettingsOps : false;
+    }
+    public set skipSettingsOps(value: boolean) {
+        if (this.docxRenderer) {
+            this.docxRenderer.skipSettingsOps = value;
+        }
+    }
     /**
      * @private
      */
@@ -706,7 +752,14 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public picturePositionY: number;
+    public get picturePositionY(): number {
+        return this.docxRenderer ? this.docxRenderer.picturePositionY : undefined;
+    }
+    public set picturePositionY(value: number) {
+        if (this.docxRenderer) {
+            this.docxRenderer.picturePositionY = value;
+        }
+    }
     /**
      * @private
      */
@@ -797,7 +850,22 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      *
      * @private
      */
-    public textMeasureHelper: Regular | Optimized
+    public get textMeasureHelper(): Regular | Optimized {
+        return this.docxRenderer
+            ? this.docxRenderer.textMeasureHelper
+            : undefined;
+    }
+
+    /**
+     * Holds regular or optimized module based on DocumentEditorSettings `enableOptimizedTextMeasuring` property.
+     * @param {Regular | Optimized} value - Text measure helper instance.
+     * @private
+     */
+    public set textMeasureHelper(value: Regular | Optimized) {
+        if (this.docxRenderer) {
+            this.docxRenderer.textMeasureHelper = value;
+        }
+    }
     /**
      * Skip style update before document change
      *
@@ -1483,15 +1551,39 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public externalFonts: ExternalFontInfo[];
+    public get externalFonts(): ExternalFontInfo[] {
+        return this.docxRenderer ? this.docxRenderer.externalFonts : undefined;
+    }
+
+    public set externalFonts(value: ExternalFontInfo[]) {
+        if (this.docxRenderer) {
+            this.docxRenderer.externalFonts = value;
+        }
+    }
+
+    public docxRenderer: DocxRenderer;
     /**
      * @private
      */
-    public characterFormat: CharacterFormatProperties;
+    public get characterFormat(): CharacterFormatProperties {
+        return this.docxRenderer ? this.docxRenderer.editorCharacterFormat : undefined;
+    }
+    public set characterFormat(value: CharacterFormatProperties) {
+        if (this.docxRenderer) {
+            this.docxRenderer.editorCharacterFormat = value;
+        }
+    }
     /**
      * @private
      */
-    public paragraphFormat: ParagraphFormatProperties;
+    public get paragraphFormat(): ParagraphFormatProperties {
+        return this.docxRenderer ? this.docxRenderer.editorParagraphFormat : undefined;
+    }
+    public set paragraphFormat(value: ParagraphFormatProperties) {
+        if (this.docxRenderer) {
+            this.docxRenderer.editorParagraphFormat = value;
+        }
+    }
     /**
      * @private
      */
@@ -1499,7 +1591,14 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     /**
      * @private
      */
-    public documentCharacterFormat: CharacterFormatProperties;
+    public get documentCharacterFormat(): CharacterFormatProperties {
+        return this.docxRenderer ? this.docxRenderer.documentCharacterFormat : undefined;
+    }
+    public set documentCharacterFormat(value: CharacterFormatProperties) {
+        if (this.docxRenderer) {
+            this.docxRenderer.documentCharacterFormat = value;
+        }
+    }
     /**
      * @private
      */
@@ -1519,8 +1618,26 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     public rulerContainer: HTMLElement;
     /**
      * @private
+     * @returns {RevisionCollection}
      */
-    public revisionsInternal: RevisionCollection;
+    // public revisionsInternal: RevisionCollection;
+    public get revisionsInternal(): RevisionCollection {
+        if (this.docxRenderer && this.docxRenderer.editorProperties
+            && this.docxRenderer.editorProperties.revisionsInternal instanceof RevisionCollection) {
+            return this.docxRenderer.editorProperties.revisionsInternal;
+        }
+        return undefined;
+    }
+    /**
+     * @private
+     * @param {RevisionCollection} value - set the revisionsInternal value
+     *
+     */
+    public set revisionsInternal(value: RevisionCollection) {
+        if (this.docxRenderer && this.docxRenderer.editorProperties) {
+            this.docxRenderer.editorProperties.revisionsInternal = value;
+        }
+    }
     /**
      * @private
      */
@@ -1564,10 +1681,11 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {number} Returns the page count.
      */
     public get pageCount(): number {
-        if (!this.isDocumentLoaded || isNullOrUndefined(this.viewer) || this.viewer instanceof WebLayoutViewer) {
+        if (!this.isDocumentLoaded || isNullOrUndefined(this.viewer) || isNullOrUndefined(this.docxRenderer)
+            || this.viewer instanceof WebLayoutViewer) {
             return 1;
         }
-        return this.documentHelper.pages.length;
+        return this.docxRenderer.pages.length;
     }
     /**
      * Gets the entire document's comment information.
@@ -1577,10 +1695,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     public getComments(): CommentInfo[] {
         const data: CommentInfo[] = [];
 
-        const commentCollection: CommentElementBox[] = this.documentHelper.comments;
+        const commentCollection: CommentElementBox[] = this.docxRenderer.comments;
         if (commentCollection.length > 0) {
             let tempData: Comment[] = [];
-            for (const comment of this.documentHelper.comments) {
+            for (const comment of this.docxRenderer.comments) {
                 tempData = [];
                 const commentProperties: CommentProperties = {
                     author: comment.author,
@@ -1617,7 +1735,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public regenerateCommentHighlights(): void {
         const helper: DocumentHelper = this.documentHelper;
-        const commentMarkDictionary: Dictionary<HTMLElement, CommentCharacterElementBox[]> = helper.render.commentMarkDictionary;
+        const commentMarkDictionary: Dictionary<HTMLElement, CommentCharacterElementBox[]> =
+        helper.owner.docxRenderer.render.commentMarkDictionary;
         const highlightEnabled: boolean | undefined = this.documentEditorSettings.commentSettings &&
         this.documentEditorSettings.commentSettings.highlightCommentsByAuthor;
 
@@ -1673,7 +1792,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     // Highlight enabled: show colors for selected/hovered states
                     if (isSelected) {
                         // Selected state: use comment's author color
-                        const authorColor: string = helper.getAuthorColor(comment.author);
+                        const authorColor: string = helper.owner.docxRenderer.getAuthorColor(comment.author);
                         (commentView.parentElement as HTMLElement).style.borderLeftColor = authorColor;
                     } else {
                         // Unselected state: clear border (will be set on hover)
@@ -1784,6 +1903,9 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {boolean} - Returns true if document is loaded.
      */
     public get isDocumentLoaded(): boolean {
+        if (this.docxRenderer && this.docxRenderer.editorProperties) {
+            return this.docxRenderer.editorProperties.isDocumentLoaded;
+        }
         return this.isDocumentLoadedIn;
     }
     /**
@@ -1792,7 +1914,9 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {void}
      */
     public set isDocumentLoaded(value: boolean) {
-        this.isDocumentLoadedIn = value;
+        if (this.docxRenderer && this.docxRenderer.editorProperties) {
+            this.docxRenderer.editorProperties.isDocumentLoaded = value;
+        }
     }
     /**
      *  Describes whether Document contains any content or not
@@ -1802,8 +1926,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @default false
      */
     public get isDocumentEmpty(): boolean {
-        if (this.documentHelper.pages.length === 1) {
-            const firstPage: Page = this.documentHelper.pages[0];
+        if (this.docxRenderer && this.docxRenderer.pages.length === 1) {
+            const firstPage: Page = this.docxRenderer.pages[0];
             const headerWidget: HeaderFooterWidget = firstPage.headerWidget;
             const footerWidget: HeaderFooterWidget = firstPage.footerWidget;
             let isHeaderEmpty: boolean = true;
@@ -1899,8 +2023,11 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {TextPosition} - Returns isSpellCheck.
      */
     public get isSpellCheck(): boolean {
-        return this.enableSpellCheck && this.spellCheckerModule && this.spellCheckerModule.enableSpellCheck;
+        this.docxRenderer.isSpellCheck =
+            this.enableSpellCheck && this.spellCheckerModule && this.spellCheckerModule.enableSpellCheck;
+        return this.docxRenderer.isSpellCheck;
     }
+
     /**
      * Specifies to enable image resizer option
      *
@@ -1984,18 +2111,21 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         });
     }
     private initHelper(): void {
+        this.docxRenderer = new DocxRenderer();
+        this.docxRenderer.hostElement = this.element;
         this.documentHelper = new DocumentHelper(this);
         if (this.layoutType === 'Pages') {
-            this.viewer = new PageLayoutViewer(this);
+            this.viewer = new PageLayoutViewer(this, this.docxRenderer);
         } else {
-            this.viewer = new WebLayoutViewer(this);
+            this.viewer = new WebLayoutViewer(this, this.docxRenderer);
         }
-        this.parser = new SfdtReader(this.documentHelper);
+        // this.parser = new SfdtReader(this.documentHelper);
     }
     protected render(): void {
         initializeTelemetry('DOCXEditor');
         this.setIsModalDialogValue();
         if (!isNullOrUndefined(this.element)) {
+            this.docxRenderer.hostElement = this.element;
             const container: HTMLElement = this.element;
             container.style.minHeight = '200px';
             container.style.minWidth = '200px';
@@ -2008,9 +2138,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         }
         this.textMeasureHelper = (this.optimizedModule) ? this.optimizedModule : this.regularModule;
         if (isNullOrUndefined(this.textMeasureHelper)) {
-            this.textMeasureHelper = new Optimized(this.documentHelper);
+            this.textMeasureHelper = new Optimized(this.docxRenderer);
         }
         this.documentHelper.initializeComponents();
+        this.setRendererProperties();
         this.openBlank();
         this.renderComplete();
         this.renderRulers();
@@ -2020,6 +2151,99 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             this.notify(registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
         }
         this.createdTriggered = true;
+    }
+    private setRendererProperties(): void {
+        this.docxRenderer.pageOutline = this.pageOutline;
+        this.docxRenderer.layoutType = this.layoutType;
+        // The renderer is constructed before layoutType is known, so its viewer is always
+        // a page viewer. Switch before openBlank lays out the blank document.
+        if (this.layoutType === 'Continuous') {
+            this.docxRenderer.viewer = new WebLayoutHelper(this.docxRenderer);
+        }
+        this.docxRenderer.locale = this.locale;
+        this.docxRenderer.defaultLocale = this.defaultLocale;
+        this.docxRenderer.enableLockAndEdit = this.enableLockAndEdit;
+        this.docxRenderer.isEditorModule = this.enableEditor;
+        this.docxRenderer.isSfdtExportModule = this.enableSfdtExport;
+        this.docxRenderer.isSelectionModule = this.enableSelection;
+        this.docxRenderer.enableComment = this.enableComment;
+        this.docxRenderer.enableTrackChanges = this.enableTrackChanges;
+        this.docxRenderer.hooks.onRevisionConstructed = (
+            revision: RevisionBase, insertElement: ElementBox | WCharacterFormat | WRowFormat): void => {
+            if (this.editorModule) {
+                this.editorModule.onRevisionConstructed(revision as Revision, insertElement);
+            }
+        };
+        this.docxRenderer.hooks.onTriggerSpellChecker = (
+            elementBox: TextElementBox, containerWidget: Widget, isRTL: boolean, left: number,
+            top: number, underlineY: number, baselineAlignment: BaselineAlignment): void => {
+            if (this.spellChecker) {
+                this.spellChecker.triggerSpellChecker(elementBox, containerWidget, isRTL, left, top, underlineY, baselineAlignment);
+            }
+        };
+        this.docxRenderer.hooks.onProcessAsyncPageUpdate = (section: BodyWidget): void => {
+            this.documentHelper.processAsyncPageUpdate(section);
+        };
+        this.docxRenderer.hooks.getSelectionOffsets = (): { start: string, end: string } => {
+            if (isNullOrUndefined(this.selection)) {
+                return { start: undefined, end: undefined };
+            }
+            return { start: this.selection.startOffset, end: this.selection.endOffset };
+        };
+        this.docxRenderer.hooks.selectRange = (start: string, end: string): void => {
+            if (!isNullOrUndefined(this.selection)) {
+                this.selection.select(start, end);
+            }
+        };
+        this.docxRenderer.hooks.isBlockExistAfter = (start: BlockWidget, block: BlockWidget): boolean => {
+            return !isNullOrUndefined(this.selection) && this.selection.isExistAfter(start, block);
+        };
+        this.docxRenderer.hooks.onCommentSelected = (comment: CommentElementBox): void => {
+            if (!isNullOrUndefined(this.documentHelper) && !this.documentHelper.owner.commentReviewPane.commentPane.isEditMode) {
+                this.documentHelper.selectComment(comment);
+            }
+            else {
+                this.documentHelper.owner.showComments = true;
+            }
+        };
+        this.docxRenderer.hooks.onInsertContentControl = (element: ContentControl): void => {
+            if (this.editorModule) {
+                this.editorModule.insertContentControlInCollection(element);
+            }
+        };
+        this.docxRenderer.hooks.onPerformUpdateAfterLoad = (isAsync: boolean): void => {
+            this.documentHelper.performUpdateAfterLoad(isAsync);
+        };
+        this.docxRenderer.hooks.onUpdateScrollBars = (): void => {
+            if (this.viewer) {
+                this.viewer.updateScrollBars();
+            }
+        };
+        this.docxRenderer.hooks.onUpdateBookmarkCollection = (name: string, bookmark: BookmarkElementBox): void => {
+            if (!isNullOrUndefined(this.documentHelper.selection)) {
+                this.editorModule.updateBookmarkCollection(name, bookmark);
+            }
+            else if (!this.documentHelper.bookmarks.containsKey(name)) {
+                this.docxRenderer.bookmarks.add(name, bookmark);
+            }
+        };
+        // Sync documentEditorSettings properties
+        this.docxRenderer.documentEditorSettings.printDevicePixelRatio = this.documentEditorSettings.printDevicePixelRatio;
+        this.docxRenderer.documentEditorSettings.collaborativeEditingSettings = this.documentEditorSettings.collaborativeEditingSettings;
+        this.docxRenderer.documentEditorSettings.showBookmarks = this.documentEditorSettings.showBookmarks;
+        this.docxRenderer.documentEditorSettings.highlightEditableRanges = this.documentEditorSettings.highlightEditableRanges;
+        this.docxRenderer.documentEditorSettings.commentSettings = this.documentEditorSettings.commentSettings;
+        this.docxRenderer.documentEditorSettings.searchHighlightColor = this.documentEditorSettings.searchHighlightColor;
+        this.docxRenderer.documentEditorSettings.formFieldSettings = this.documentEditorSettings.formFieldSettings;
+        this.docxRenderer.documentEditorSettings.showHiddenMarks = this.documentEditorSettings.showHiddenMarks;
+        this.docxRenderer.documentEditorSettings.revisionSettings = this.documentEditorSettings.revisionSettings;
+        this.docxRenderer.documentEditorSettings.openAsyncSettings = this.documentEditorSettings.openAsyncSettings;
+        this.docxRenderer.documentEditorSettings.defaultCheckBoxOption = this.documentEditorSettings.defaultCheckBoxOption;
+        this.docxRenderer.documentEditorSettings.allowHyphensInBookmarkNames = this.documentEditorSettings.allowHyphensInBookmarkNames;
+        if (this.docxRenderer && this.docxRenderer.editorProperties) {
+            this.docxRenderer.editorProperties.enableSpellCheck = this.enableSpellCheck;
+            this.docxRenderer.editorProperties.enableCollaborativeEditing = this.enableCollaborativeEditing;
+        }
     }
     private setIsModalDialogValue(): void {
         if (this.isAngular && !isNullOrUndefined(this.element.closest('.cdk-overlay-pane'))) {
@@ -2085,11 +2309,28 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     public onPropertyChanged(model: DocumentEditorModel, oldProp: DocumentEditorModel): void {
         for (const prop of Object.keys(model)) {
             switch (prop) {
+            case 'enableCollaborativeEditing':
+                if (model.enableCollaborativeEditing !== undefined)
+                {
+                    this.docxRenderer.editorProperties.enableCollaborativeEditing = model.enableCollaborativeEditing;
+                }
+                break;
+            case 'enableLockAndEdit':
+                if (model.enableCollaborativeEditing !== undefined)
+                {
+                    this.docxRenderer.enableLockAndEdit = model.enableLockAndEdit;
+                }
+                break;
             case 'enableTrackChanges':
+                if (model.enableTrackChanges !== undefined)
+                {
+                    this.docxRenderer.enableTrackChanges = model.enableTrackChanges;
+                }
                 this.notify(trackChanges, model);
                 this.getSettingData('enableTrackChanges', model.enableTrackChanges);
                 if (this.documentHelper.isTrackedOnlyMode && !model.enableTrackChanges) {
                     this.enableTrackChanges = true;
+                    this.docxRenderer.enableTrackChanges = true;
                 } else if (!oldProp.enableTrackChanges && model.enableTrackChanges) {
                     initializeTelemetryFeature('TrackChanges', 'DOCXEditor');
                 }
@@ -2118,15 +2359,20 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     break;
                 }
                 this.viewer.destroy();
+                this.docxRenderer.viewer.destroy();
+                if (model.layoutType !== undefined) {
+                    this.docxRenderer.layoutType = model.layoutType;
+                }
                 if (this.layoutType === 'Pages') {
-                    this.viewer = new PageLayoutViewer(this);
+                    this.viewer = new PageLayoutViewer(this, this.docxRenderer);
                 } else {
                     if (this.enableHeaderAndFooter === true) {
                         this.selectionModule.closeHeaderFooter();
                     }
-                    this.viewer = new WebLayoutViewer(this);
+                    this.viewer = new WebLayoutViewer(this, this.docxRenderer);
+                    this.docxRenderer.viewer = new WebLayoutHelper(this.docxRenderer);
                 }
-                this.documentHelper.layout.isLayoutSwitch = true;
+                this.docxRenderer.layout.isLayoutSwitch = true;
                 /* eslint-disable */
                     if (this.selectionModule) {
                         const paragraph: ParagraphWidget = this.selectionModule.start.paragraph;
@@ -2135,8 +2381,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                             this.selectionModule.selectContent(this.documentStart, true);
                         }
                     }
-                    this.documentHelper.layout.layoutWholeDocument(true);
-                    this.documentHelper.layout.isLayoutSwitch = false;
+                    this.documentHelper.layoutWholeDocument(true);
+                    this.docxRenderer.layout.isLayoutSwitch = false;
                     if (this.selectionModule) {
                         this.selectionModule.onHighlight();
                     }
@@ -2145,6 +2391,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     }, 200);
                     break;
                 case 'locale':
+                    if(model.locale != undefined)
+                    {
+                    this.docxRenderer.locale= model.locale;
+                    }
                     this.localizeDialogs();
                     if (this.editorModule) {
                         this.editorModule.refreshLockedRegionAlertLocale();
@@ -2163,7 +2413,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                         this.commentReviewPane.showHidePane(true, 'Comments');
                     }
                     this.commentReviewPane.enableDisableItems();
-                    this.trackChangesPane.enableDisableButton(!this.isReadOnly && !this.documentHelper.isDocumentProtected);
+                    this.trackChangesPane.enableDisableButton(!this.isReadOnly && !this.docxRenderer.isDocumentProtected);
                     this.showHideRulers();
                     this.fireSelectionChange();
                     break;
@@ -2175,7 +2425,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                         this.documentHelper.triggerElementsOnLoading = true;
                         this.spellCheckerModule.resetSpellCheckState();
                     }
-                    if (this.selectionModule && this.documentHelper.isDocumentProtected) {
+                    if (this.selectionModule && this.docxRenderer.isDocumentProtected) {
                         this.selectionModule.highlightEditRegion();
                     }
                     this.viewer.updateScrollBars();
@@ -2183,14 +2433,21 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     this.documentHelper.triggerElementsOnLoading = false;
                     break;
                 case 'userColor':
-                    if (this.selectionModule && this.documentHelper.isDocumentProtected) {
-                        this.selectionModule.highlightEditRegion();
+                    if (this.selectionModule && this.docxRenderer.isDocumentProtected) {
+                            this.selectionModule.highlightEditRegion();
                     }
                     this.viewer.updateScrollBars();
                     break;
                 case 'pageGap':
                 case 'pageOutline':
                     this.viewer.updateScrollBars();
+                    if (model.pageGap !== undefined) {
+                        // pageGap is accessed through viewer, update will be reflected automatically
+                        this.viewer.updateScrollBars();
+                    }
+                    if (model.pageOutline !== undefined) {
+                        this.docxRenderer.pageOutline = model.pageOutline;
+                    }
                     break;
                 case 'zIndex':
                     if (this.documentHelper.dialog) {
@@ -2210,6 +2467,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     this.localizeDialogs(model.enableRtl);
                     break;
                 case 'enableComment':
+                    if(model.enableComment != undefined)
+                    {
+                        this.docxRenderer.enableComment = model.enableComment;
+                    }
                     if (this.viewer && this.showComments) {
                         this.showComments = this.showComments ? this.enableComment : false;
                         this.documentHelper.showComments(model.enableComment);
@@ -2220,7 +2481,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     }
                     break;
                 case 'showRevisions':
-                    if (this.isReadOnly || this.documentHelper.isDocumentProtected) {
+                    if (this.isReadOnly || this.docxRenderer.isDocumentProtected) {
                         this.documentHelper.showRevisions(false);
                     } else if (this.viewer) {
                         this.documentHelper.showRevisions(model.showRevisions);
@@ -2231,10 +2492,13 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     if (!isNullOrUndefined(model.documentSettings.compatibilityMode)) {
                         let oldValue: CompatibilityMode = oldProp.documentSettings.compatibilityMode;
                         let newValue: CompatibilityMode = model.documentSettings.compatibilityMode;
+                        if (model.documentSettings.compatibilityMode !== undefined) {
+                            this.docxRenderer.documentSettings.compatibilityMode =  model.documentSettings.compatibilityMode;
+                        }
                         if ((oldValue == "Word2013" && newValue != "Word2013") || (oldValue != "Word2013" && newValue == "Word2013")) {
-                            if (this.documentHelper.compatibilityMode !== newValue) {
-                                this.documentHelper.compatibilityMode = newValue;
-                                this.documentHelper.layout.layoutWholeDocument(true);
+                            if (this.docxRenderer.compatibilityMode !== newValue) {
+                                this.docxRenderer.compatibilityMode = newValue;
+                                this.documentHelper.layoutWholeDocument(true);
                             }
                         }
                     }
@@ -2243,7 +2507,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 case 'documentEditorSettings':
                     if (!isNullOrUndefined(model.documentEditorSettings.enableOptimizedTextMeasuring)) {
                         //Clears previously cached height information.
-                        this.documentHelper.heightInfoCollection = {}
+                        this.docxRenderer.heightInfoCollection = {}
                         if (model.documentEditorSettings.enableOptimizedTextMeasuring) {
                             this.textMeasureHelper = this.optimizedModule;
                         } else {
@@ -2253,6 +2517,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     }
                     if ((!isNullOrUndefined(model.documentEditorSettings.showHiddenMarks) && (model.documentEditorSettings.showHiddenMarks !== oldProp.documentEditorSettings.showHiddenMarks))
                     || (!isNullOrUndefined(model.documentEditorSettings.showBookmarks) && (model.documentEditorSettings.showBookmarks !== oldProp.documentEditorSettings.showBookmarks))) {
+                        this.docxRenderer.documentEditorSettings.showBookmarks = model.documentEditorSettings.showBookmarks;
+                        this.docxRenderer.documentEditorSettings.showHiddenMarks = model.documentEditorSettings.showHiddenMarks;
                         if (this.trackChangesPane) {
                             this.trackChangesPane.showHiddenParaMark();
                         }
@@ -2260,6 +2526,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     }
                     if (!isNullOrUndefined(model.documentEditorSettings.highlightEditableRanges)) {
                         if (this.documentHelper && this.documentHelper.restrictEditingPane) {
+                            this.docxRenderer.documentEditorSettings.highlightEditableRanges = model.documentEditorSettings.highlightEditableRanges
                             this.documentHelper.restrictEditingPane.highlightCheckBox.checked = model.documentEditorSettings.highlightEditableRanges;
                             this.documentHelper.selection.isHighlightEditRegion = model.documentEditorSettings.highlightEditableRanges;
                         }
@@ -2299,34 +2566,42 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     if (!isNullOrUndefined(model.documentEditorSettings.commentSettings)) {
                         if (!isNullOrUndefined(model.documentEditorSettings.commentSettings.highlightCommentsByAuthor)) {
                             this.documentEditorSettings.commentSettings.highlightCommentsByAuthor = model.documentEditorSettings.commentSettings.highlightCommentsByAuthor;
+                            this.docxRenderer.documentEditorSettings.commentSettings.highlightCommentsByAuthor = this.documentEditorSettings.commentSettings.highlightCommentsByAuthor
                             this.regenerateCommentHighlights();
                         }
                     }
                     if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings)) {
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.customData)) {
                             this.documentEditorSettings.revisionSettings.customData = model.documentEditorSettings.revisionSettings.customData;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.customData = this.documentEditorSettings.revisionSettings.customData;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.showCustomDataWithAuthor)) {
                             this.documentEditorSettings.revisionSettings.showCustomDataWithAuthor = model.documentEditorSettings.revisionSettings.showCustomDataWithAuthor;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.showCustomDataWithAuthor = this.documentEditorSettings.revisionSettings.showCustomDataWithAuthor;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.revisionColors)) {
                             this.documentEditorSettings.revisionSettings.revisionColors = model.documentEditorSettings.revisionSettings.revisionColors;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.revisionColors = this.documentEditorSettings.revisionSettings.revisionColors;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.insertRevisionColor)) {
                             this.documentEditorSettings.revisionSettings.insertRevisionColor = model.documentEditorSettings.revisionSettings.insertRevisionColor;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.insertRevisionColor = this.documentEditorSettings.revisionSettings.insertRevisionColor;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.deleteRevisionColor)) {
                             this.documentEditorSettings.revisionSettings.deleteRevisionColor = model.documentEditorSettings.revisionSettings.deleteRevisionColor;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.deleteRevisionColor = this.documentEditorSettings.revisionSettings.deleteRevisionColor;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.insertedRowColor)) {
                             this.documentEditorSettings.revisionSettings.insertedRowColor = model.documentEditorSettings.revisionSettings.insertedRowColor;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.insertedRowColor = this.documentEditorSettings.revisionSettings.insertedRowColor;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.revisionSettings.deletedRowColor)) {
                             this.documentEditorSettings.revisionSettings.deletedRowColor = model.documentEditorSettings.revisionSettings.deletedRowColor;
+                            this.docxRenderer.documentEditorSettings.revisionSettings.deletedRowColor = this.documentEditorSettings.revisionSettings.deletedRowColor;
                         }
                         //Clear the cached author colors so the new palette is applied, then relayout to repaint the canvas.
                         if (this.documentHelper) {
-                            this.documentHelper.authors.clear();
+                            this.docxRenderer.authors.clear();
                             this.documentHelper.updateAuthorIdentity();
                             if (this.documentHelper.viewer) {
                                 this.documentHelper.viewer.updateScrollBars();
@@ -2336,12 +2611,52 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     if (!isNullOrUndefined(model.documentEditorSettings.openAsyncSettings)) {
                         if (!isNullOrUndefined(model.documentEditorSettings.openAsyncSettings.enable)) {
                             this.documentEditorSettings.openAsyncSettings.enable = model.documentEditorSettings.openAsyncSettings.enable;
+                            this.docxRenderer.documentEditorSettings.openAsyncSettings.enable = this.documentEditorSettings.openAsyncSettings.enable;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.openAsyncSettings.initialPageLoadCount)) {
                             this.documentEditorSettings.openAsyncSettings.initialPageLoadCount = model.documentEditorSettings.openAsyncSettings.initialPageLoadCount;
+                            this.docxRenderer.documentEditorSettings.openAsyncSettings.initialPageLoadCount = this.documentEditorSettings.openAsyncSettings.initialPageLoadCount;
                         }
                         if (!isNullOrUndefined(model.documentEditorSettings.openAsyncSettings.incrementalPageLoadCount)) {
                             this.documentEditorSettings.openAsyncSettings.incrementalPageLoadCount = model.documentEditorSettings.openAsyncSettings.incrementalPageLoadCount;
+                            this.docxRenderer.documentEditorSettings.openAsyncSettings.incrementalPageLoadCount = this.documentEditorSettings.openAsyncSettings.incrementalPageLoadCount;
+                        }
+                    }
+                    if (!isNullOrUndefined(model.documentEditorSettings.printDevicePixelRatio)) {
+                        this.docxRenderer.documentEditorSettings.printDevicePixelRatio = model.documentEditorSettings.printDevicePixelRatio;
+                    }
+                    if (!isNullOrUndefined(model.documentEditorSettings.searchHighlightColor)) {
+                        this.docxRenderer.documentEditorSettings.searchHighlightColor = model.documentEditorSettings.searchHighlightColor;
+                    }
+                    if (!isNullOrUndefined(model.documentEditorSettings.defaultCheckBoxOption)) {
+                        this.docxRenderer.documentEditorSettings.defaultCheckBoxOption = model.documentEditorSettings.defaultCheckBoxOption;
+                    }
+                    if (!isNullOrUndefined(model.documentEditorSettings.allowHyphensInBookmarkNames)) {
+                        this.docxRenderer.documentEditorSettings.allowHyphensInBookmarkNames = model.documentEditorSettings.allowHyphensInBookmarkNames;
+                    }
+                    if (!isNullOrUndefined(model.documentEditorSettings.collaborativeEditingSettings)) {
+                        if (!isNullOrUndefined(model.documentEditorSettings.collaborativeEditingSettings.roomName)) {
+                            this.docxRenderer.documentEditorSettings.collaborativeEditingSettings.roomName = model.documentEditorSettings.collaborativeEditingSettings.roomName;
+                        }
+                        if (!isNullOrUndefined(model.documentEditorSettings.collaborativeEditingSettings.editableRegionColor)) {
+                            this.docxRenderer.documentEditorSettings.collaborativeEditingSettings.editableRegionColor = model.documentEditorSettings.collaborativeEditingSettings.editableRegionColor;
+                        }
+                        if (!isNullOrUndefined(model.documentEditorSettings.collaborativeEditingSettings.lockedRegionColor)) {
+                            this.docxRenderer.documentEditorSettings.collaborativeEditingSettings.lockedRegionColor = model.documentEditorSettings.collaborativeEditingSettings.lockedRegionColor;
+                        }
+                    }
+                    if (!isNullOrUndefined(model.documentEditorSettings.formFieldSettings)) {
+                        if (!isNullOrUndefined(model.documentEditorSettings.formFieldSettings.shadingColor)) {
+                            this.docxRenderer.documentEditorSettings.formFieldSettings.shadingColor = model.documentEditorSettings.formFieldSettings.shadingColor;
+                        }
+                        if (!isNullOrUndefined(model.documentEditorSettings.formFieldSettings.applyShading)) {
+                            this.docxRenderer.documentEditorSettings.formFieldSettings.applyShading = model.documentEditorSettings.formFieldSettings.applyShading;
+                        }
+                        if (!isNullOrUndefined(model.documentEditorSettings.formFieldSettings.selectionColor)) {
+                            this.docxRenderer.documentEditorSettings.formFieldSettings.selectionColor = model.documentEditorSettings.formFieldSettings.selectionColor;
+                        }
+                        if (!isNullOrUndefined(model.documentEditorSettings.formFieldSettings.formFillingMode)) {
+                            this.docxRenderer.documentEditorSettings.formFieldSettings.formFillingMode = model.documentEditorSettings.formFieldSettings.formFillingMode;
                         }
                     }
                     break;
@@ -2357,6 +2672,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     this.enableAutoFocus = model.enableAutoFocus;
                     break;
                 case 'enableLayout':
+                    if(model.enableLayout != undefined)
+                    {
+                    this.docxRenderer.enableLayout = model.enableLayout;
+                    }
                     this.refreshLayout();
                     break;
                 case 'enableWebMcp':
@@ -2376,7 +2695,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         if (this.selection) {
             this.selection.moveToDocumentStart();
         }
-        this.documentHelper.layout.layoutWholeDocument();
+        this.documentHelper.layoutWholeDocument();
     }
 
     private applyColorPickerProperties(model : DocumentEditorModel) : void {
@@ -2523,7 +2842,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public setDefaultCharacterFormat(characterFormat: CharacterFormatProperties): void {
         this.characterFormat = JSON.parse(HelperMethods.sanitizeString(JSON.stringify(characterFormat)));
-        this.documentHelper.setDefaultDocumentFormat();
+        this.docxRenderer.editorCharacterFormat = this.characterFormat;
+        this.docxRenderer.setDefaultDocumentFormat();
         if (!isNullOrUndefined(this.selectionModule)) {
             this.selectionModule.retrieveCurrentFormatProperties();
         }
@@ -2546,7 +2866,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public setDefaultParagraphFormat(paragraphFormat: ParagraphFormatProperties): void {
         this.paragraphFormat = JSON.parse(HelperMethods.sanitizeString(JSON.stringify(paragraphFormat)));
-        this.documentHelper.setDefaultDocumentFormat();
+        this.docxRenderer.setDefaultDocumentFormat();;
         if (!isNullOrUndefined(this.selectionModule)) {
             this.selectionModule.retrieveCurrentFormatProperties();
         }
@@ -2569,7 +2889,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public setDefaultSectionFormat(sectionFormat: SectionFormatProperties): void {
         this.sectionFormat = JSON.parse(HelperMethods.sanitizeString(JSON.stringify(sectionFormat)));
-        this.documentHelper.setDefaultDocumentFormat();
+        this.docxRenderer.setDefaultDocumentFormat();;
         if (!isNullOrUndefined(this.selectionModule)) {
             this.selectionModule.retrieveCurrentFormatProperties();
         }
@@ -2591,7 +2911,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public setDocumentParagraphFormat(paragraphFormat: ParagraphFormatProperties): void {
         this.documentParagraphFormat = JSON.parse(HelperMethods.sanitizeString(JSON.stringify(paragraphFormat)));
-        this.documentHelper.setDefaultDocumentFormat();
+        this.docxRenderer.documentParagraphFormat = this.documentParagraphFormat;
+        this.docxRenderer.setDefaultDocumentFormat();;
         if (!isNullOrUndefined(this.selectionModule)) {
             this.selectionModule.retrieveCurrentFormatProperties();
         }
@@ -2604,7 +2925,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public getDocumentParagraphFormat(): ParagraphFormatProperties {
         let format: ParagraphFormatProperties = {};
-        HelperMethods.writeParagraphFormatProperties(this.documentHelper.paragraphFormat, format);
+        HelperMethods.writeParagraphFormatProperties(this.docxRenderer.paragraphFormat, format);
         return format;
     }
 
@@ -2615,7 +2936,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public setDocumentCharacterFormat(characterFormat: CharacterFormatProperties): void {
         this.documentCharacterFormat = JSON.parse(HelperMethods.sanitizeString(JSON.stringify(characterFormat)));
-        this.documentHelper.setDefaultDocumentFormat();
+        this.docxRenderer.setDefaultDocumentFormat();;
         if (!isNullOrUndefined(this.selectionModule)) {
             this.selectionModule.retrieveCurrentFormatProperties();
         }
@@ -2627,7 +2948,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     public getDocumentCharacterFormat(): CharacterFormatProperties {
         let format: CharacterFormatProperties = {};
-        HelperMethods.writeCharacterFormatProperties(this.documentHelper.characterFormat, format);
+        HelperMethods.writeCharacterFormatProperties(this.docxRenderer.characterFormat, format);
         return format;
     }
 
@@ -2745,13 +3066,19 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         }
         const eventArgs: SelectionChangeEventArgs = { source: this, isCompleted: this.documentHelper.isCompleted };
         // if (this.createdTriggered) {
-        if (!this.documentHelper.layout.isLayoutWhole) {
+        if (!this.docxRenderer.layout.isLayoutWhole) {
             this.trigger(selectionChangeEvent, eventArgs);
         }
         if (this.editorModule) {
             if (!this.editorModule.isUserEditBlocked()) {
                 this.editorModule.hideLockedRegionAlert();
             }
+        }
+        if (!isNullOrUndefined(this.selectionModule) && !isNullOrUndefined(this.selectionModule.start)) {
+            this.docxRenderer.isSelectionInHeaderFooter = !isNullOrUndefined(this.selection.start.paragraph)
+            ? this.selection.start.paragraph.isInHeaderFooter : false;
+            
+            this.docxRenderer.editorProperties.selectionStartPage = this.selection.startPage;
         }
         this.documentHelper.isSelectionCompleted = this.documentHelper.isCompleted;
         this.documentHelper.isCompleted = true;
@@ -2857,7 +3184,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {void}
      */
     public fireViewChange(): void {
-        if (this.viewer && this.documentHelper.pages.length > 0) {
+        if (this.viewer && this.docxRenderer.pages.length > 0) {
             if ((this.viewer as PageLayoutViewer).visiblePages.length > 0) {
                 const pages: Page[] = (this.viewer as PageLayoutViewer).visiblePages;
                 const eventArgs: ViewChangeEventArgs = {
@@ -3101,7 +3428,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         }
         let left: number = this.selection.isForward ? this.selection.start.location.x : this.selection.end.location.x;
         let top: number = this.selection.getTop(this.documentHelper.selection.start.currentWidget);
-        pictureElement.style.left = ((left * this.documentHelper.zoomFactor) + this.documentHelper.pages[0].boundingRectangle.x).toString() + 'px';
+        pictureElement.style.left = ((left * this.documentHelper.zoomFactor) + this.docxRenderer.pages[0].boundingRectangle.x).toString() + 'px';
         pictureElement.style.top = (top * this.documentHelper.zoomFactor).toString() + 'px';
     }
     /**
@@ -4198,7 +4525,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 }
                 this.clearPreservedCollectionsInViewer();
                 this.documentHelper.userCollection.push('Everyone');
-                this.documentHelper.lists = [];
+                this.docxRenderer.lists = [];
                 this.documentHelper.abstractLists = [];
                 this.documentHelper.styles = new WStyles();
                 this.documentHelper.cachedPages = [];
@@ -4209,14 +4536,24 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                         this.documentHelper.triggerSpellCheck = true;
                     }
                 }
-                if (!isNullOrUndefined(sfdtText) && this.viewer) {
+                if (!isNullOrUndefined(sfdtText) && this.viewer && this.docxRenderer) {
                     const incrementalOps: Record<string, ActionInfo[]> = {};
-                    this.documentHelper.setDefaultDocumentFormat();
-                    const sections: BodyWidget[] = this.parser.convertJsonToDocument(sfdtText as string, incrementalOps);
+                    this.docxRenderer.setDefaultDocumentFormat();
+                    this.docxRenderer.documentEditorSettings.allowHyphensInBookmarkNames =
+                    this.documentEditorSettings.allowHyphensInBookmarkNames;
+                    // Open uses docxRenderer.parser directly, so the parser getter never runs.
+                    // Install the factory first or SFDT revisions stay DocxRevision and accept/select fail.
+                    const parser: SfdtReader = this.docxRenderer.parser;
+                    if (!isNullOrUndefined(parser) && isNullOrUndefined(parser.revisionFactory)) {
+                        parser.revisionFactory = (source: DocxRevision): Revision => {
+                            return Revision.fromDocxRevision(source, this);
+                        };
+                    }
+                    this.docxRenderer.open(sfdtText as string);
                     if (isAsync) {
-                        await this.documentHelper.onDocumentChanged(sections, incrementalOps, true);
+                        await this.documentHelper.onDocumentChanged(this.docxRenderer.getSections(), incrementalOps, true);
                     } else {
-                        this.documentHelper.onDocumentChanged(sections, incrementalOps, false);
+                        this.documentHelper.onDocumentChanged(this.docxRenderer.getSections(), incrementalOps, false);
                     }
                 }
 
@@ -4406,12 +4743,18 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {void}
      */
     public scrollToPage(pageNumber: number): boolean {
-        if (isNullOrUndefined(this.viewer) || pageNumber < 1 || pageNumber > this.documentHelper.pages.length) {
+        if (isNullOrUndefined(this.viewer) || pageNumber < 1 || pageNumber > this.docxRenderer.pages.length) {
             return false;
         }
         this.viewer.scrollToPage(pageNumber - 1);
         return true;
     }
+    /**
+     * Internal event bus. `all-modules.ts` subscribes to the `enableAllModules` event so that the core component holds no direct module references.
+     *
+     * @private
+     */
+    public static allModulesObserver: Observer = new Observer(DocumentEditor);
     /**
      * Enables all the modules.
      *
@@ -4430,8 +4773,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             = this.enableTablePropertiesDialog = this.enableBordersAndShadingDialog
             = this.enableTableOptionsDialog = this.enableSpellCheck = this.enableComment
             = this.enableFormField = this.enableColumnsDialog = this.enableXMLPane = true;
-        /* eslint-disable-next-line max-len */
-        DocumentEditor.Inject(Print, SfdtExport, WordExport, TextExport, Selection, Search, Editor, ImageResizer, EditorHistory, ContextMenu, OptionsPane, HyperlinkDialog, TableDialog, NotesDialog, BookmarkDialog, TableOfContentsDialog, PageSetupDialog, StyleDialog, ListDialog, ParagraphDialog, TabDialog, DatePickerDialog, PicContentControlDialog, ContentControlPropertiesDialog, BulletsAndNumberingDialog, FontDialog, TablePropertiesDialog, BordersAndShadingDialog, TableOptionsDialog, CellOptionsDialog, StylesDialog, SpellChecker, SpellCheckDialog, CheckBoxFormFieldDialog, TextFormFieldDialog, DropDownFormFieldDialog, ColumnsDialog, XmlPane);
+        DocumentEditor.allModulesObserver.notify('enableAllModules');
     }
     /**
      * Resizes the component and its sub elements based on given size or container size.
@@ -4617,7 +4959,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     } else {
                         resultText = formField[parseInt(i.toString(), 10)].resultText;
                     }
-                    const rex: RegExp = RegExp(this.documentHelper.textHelper.getEnSpaceCharacter(), 'gi');
+                    const rex: RegExp = RegExp(this.docxRenderer.textHelper.getEnSpaceCharacter(), 'gi');
                     if (resultText.replace(rex, '') === '') {
                         resultText = '';
                     }
@@ -4639,8 +4981,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     public importContentControlData(contentControlInfo: ContentControlInfo[]): ContentControlInfo[] {
         for (let i: number = 0; i < contentControlInfo.length; i++) {
             const contentInfo: ContentControlInfo = contentControlInfo[parseInt(i.toString(), 10)];
-            for (let j: number = 0; j < this.documentHelper.contentControlCollection.length; j++) {
-                const contentControl: ContentControl = this.documentHelper.contentControlCollection[parseInt(j.toString(), 10)];
+            for (let j: number = 0; j < this.docxRenderer.contentControlCollection.length; j++) {
+                const contentControl: ContentControl = this.docxRenderer.contentControlCollection[parseInt(j.toString(), 10)];
                 if (contentInfo.type === contentControl.contentControlProperties.type
                     && contentInfo.title === contentControl.contentControlProperties.title) {
                     this.editorModule.updateContentControl(contentControl, contentInfo.value);
@@ -4714,7 +5056,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         this.selection.contentControleditRegionHighlighters.clear();
         this.selection.onHighlightContentControl();
         const data: ContentControlInfo[] = [];
-        const properties: ContentControl[] = this.documentHelper.contentControlCollection;
+        const properties: ContentControl[] = this.docxRenderer.contentControlCollection;
         for (const contentControl of properties) {
             if (contentControl instanceof ContentControl) {
                 const contentControlData: ContentControlInfo = { title: '', tag: '', value: '', canDelete: false, canEdit: false, type: contentControl.contentControlProperties.type };
@@ -4729,7 +5071,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 const element: ElementBox = contentControl.nextElement;
                 if (contentControl.contentControlProperties.type === 'Picture') {
                     if (element instanceof ImageElementBox) {
-                        contentControlData.value = this.documentHelper.getImageString(element);
+                        contentControlData.value = this.docxRenderer.getImageString(element);
                     }
                 } else if (contentControl.contentControlProperties.type === 'CheckBox') {
                     contentControlData.value = String(contentControl.contentControlProperties.isChecked);
@@ -4766,8 +5108,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     public resetContentControlData(contentControInfo: ContentControlInfo[]): void {
         for (let i: number = 0; i < contentControInfo.length; i++) {
             const contentInfo: ContentControlInfo = contentControInfo[parseInt(i.toString(), 10)];
-            for (let j: number = 0; j < this.documentHelper.contentControlCollection.length; j++) {
-                const contentControl: ContentControl = this.documentHelper.contentControlCollection[parseInt(j.toString(), 10)];
+            for (let j: number = 0; j < this.docxRenderer.contentControlCollection.length; j++) {
+                const contentControl: ContentControl = this.docxRenderer.contentControlCollection[parseInt(j.toString(), 10)];
                 if (contentInfo.title === contentControl.contentControlProperties.title) {
                     this.editorModule.updateContentControl(contentControl, contentInfo.value, true);
                 }
@@ -4837,8 +5179,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         if (!this.selectionModule) {
             this.checkModuleInjection('Selection', this.enableSelection);
         }
-        for (let i: number = 0; i < this.documentHelper.fields.length; i++) {
-            const field: FieldElementBox = this.documentHelper.fields[parseInt(i.toString(), 10)];
+        for (let i: number = 0; i < this.docxRenderer.fields.length; i++) {
+            const field: FieldElementBox = this.docxRenderer.fields[parseInt(i.toString(), 10)];
             const code: string = this.selectionModule.getFieldCode(field);
             if (code.toLowerCase().trim().indexOf('ref ') === 0) {
                 const fieldPara: ParagraphWidget = field.line.paragraph;
@@ -4908,14 +5250,18 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      * @returns {string} Returns the page as content.
      */
     public exportAsPath(pageNumber: number): string {
-        if (!isNullOrUndefined(pageNumber) && pageNumber <= this.documentHelper.pages.length && pageNumber >= 1) {
-            const printPage: Page = this.documentHelper.pages[(pageNumber - 1)];
-            this.documentHelper.render.isExporting = true;
-            this.documentHelper.render.renderWidgets(printPage, 0, 0, 0, 0);
+        if (!isNullOrUndefined(pageNumber) && pageNumber <= this.docxRenderer.pages.length && pageNumber >= 1) {
+            const printPage: Page = this.docxRenderer.pages[(pageNumber - 1)];
+            this.docxRenderer.render.isExporting = true;
+            if (this.documentHelper.selection && !(isNullOrUndefined(this.docxRenderer.render.pageCanvas) ||
+            isNullOrUndefined(printPage) || isNullOrUndefined(printPage.bodyWidgets))) {
+                this.documentHelper.selection.updateEditRegionByPage(printPage);
+            }
+            this.docxRenderer.render.renderWidgets(printPage, 0, 0, 0, 0);
             //get the image data from the canvas
-            const imageData: string = this.documentHelper.render.pageCanvas.toDataURL();
-            (this.documentHelper.render.pageCanvas as DocumentCanvasElement).getContext('2d').renderedPath = '';
-            this.documentHelper.render.isExporting = false;
+            const imageData: string = this.docxRenderer.render.pageCanvas.toDataURL();
+            (this.docxRenderer.render.pageCanvas as DocumentCanvasElement).getContext('2d').renderedPath = '';
+            this.docxRenderer.render.isExporting = false;
             return imageData;
         }
         return undefined;
@@ -4937,11 +5283,11 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         if (this.printModule) {
             if (this.layoutType === 'Continuous') {
                 this.documentHelper.isWebPrinting = true;
-                this.viewer = new PageLayoutViewer(this);
-                this.documentHelper.layout.layoutWholeDocument();
+                this.viewer = new PageLayoutViewer(this, this.docxRenderer);
+                this.documentHelper.layoutWholeDocument();
                 this.printModule.print(this.documentHelper, printWindow);
-                this.viewer = new WebLayoutViewer(this);
-                this.documentHelper.layout.layoutWholeDocument();
+                this.viewer = new WebLayoutViewer(this, this.docxRenderer);
+                this.documentHelper.layoutWholeDocument();
                 this.documentHelper.isWebPrinting = false;
             } else {
                 this.printModule.print(this.documentHelper, printWindow);
@@ -5101,7 +5447,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         const sections: BodyWidget[] = [];
         sections.push(this.createNewBodyWidget());
         /* eslint-disable-next-line max-len */
-        const hfs: HeaderFooters = this.parser.parseHeaderFooter({ header: {}, footer: {}, evenHeader: {}, evenFooter: {}, firstPageHeader: {}, firstPageFooter: {} }, undefined);
+        const hfs: HeaderFooters = this.docxRenderer.parser.parseHeaderFooter({ header: {}, footer: {}, evenHeader: {}, evenFooter: {}, firstPageHeader: {}, firstPageFooter: {} }, undefined);
         if (this.viewer) {
             if (!isNullOrUndefined(this.selectionModule) && !isNullOrUndefined(this.selectionModule.formatPainterModule)
                 && this.selectionModule.formatPainterModule.isActive) {
@@ -5114,15 +5460,16 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             this.documentHelper.userCollection.push('Everyone');
             this.documentHelper.cachedPages = [];
             this.clearSpellCheck();
-            this.documentHelper.setDefaultDocumentFormat();
-            this.documentHelper.headersFooters.push(hfs);
+            this.docxRenderer.setDefaultDocumentFormat();
+            this.docxRenderer.documentEditorSettings.allowHyphensInBookmarkNames = this.documentEditorSettings.allowHyphensInBookmarkNames;
+            this.docxRenderer.headersFooters.push(hfs);
             if (this.editorModule) {
                 this.editorModule.intializeDefaultStyles();
                 const style: WStyle = this.documentHelper.styles.findByName('Normal') as WStyle;
                 for (let i: number = 0; i < sections.length; i++) {
                     const paragraph: ParagraphWidget = sections[parseInt(i.toString(), 10)].childWidgets[0] as ParagraphWidget;
                     if (!this.enableLayout) {
-                        this.documentHelper.layout.addLineWidget(paragraph);
+                        this.docxRenderer.layout.addLineWidget(paragraph);
                     }
                     paragraph.paragraphFormat.baseStyle = style;
                     paragraph.paragraphFormat.listFormat.baseStyle = style;
@@ -5131,7 +5478,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             this.documentHelper.onDocumentChanged(sections);
         }
     }
-
 
     /**
      * Gets the style names based on given style type.
@@ -5381,6 +5727,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         this.findResultsList = [];
         this.findResultsList = undefined;
         this.documentHelper = undefined;
+        if (this.docxRenderer) {
+            this.docxRenderer.destroy();
+            this.docxRenderer = undefined;
+        }
     }
     /**
      * @param {WStyle} styleInCollection - Specifies the style in collection.
@@ -5404,9 +5754,9 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 // this.updateList();
                 styleInCollection.link = style.link;
                 if (!isNullOrUndefined(oldListId) && oldListId > -1) {
-                    const list: WList = this.documentHelper.getListById(oldListId);
+                    const list: WList = this.docxRenderer.getListById(oldListId);
                     if (!isNullOrUndefined(list)) {
-                        this.documentHelper.lists.splice(this.documentHelper.lists.indexOf(list), 1);
+                        this.docxRenderer.lists.splice(this.docxRenderer.lists.indexOf(list), 1);
                     }
                 }
             } else if (type === 'Character') {
@@ -5426,7 +5776,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         const paragraph: ParagraphWidget = new ParagraphWidget();
         paragraph.index = 0;
         paragraph.paragraphFormat = new WParagraphFormat(paragraph);
-        paragraph.characterFormat = new WCharacterFormat(paragraph, this);
+        paragraph.characterFormat = new WCharacterFormat(paragraph, this.docxRenderer);
         section.childWidgets.push(paragraph);
         paragraph.containerWidget = section;
         return section;
@@ -5544,7 +5894,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 styleObject.sty.push(linkedStyleData);
             }
             if (!isNullOrUndefined(listId) && listId > -1) {
-                const list: WList = this.documentHelper.getListById(listId);
+                const list: WList = this.docxRenderer.getListById(listId);
                 styleObject[listsProperty[1]] = [];
                 (styleObject[listsProperty[1]] as Object[]).push(this.sfdtExportModule.writeList(list));
                 styleObject[abstractListsProperty[1]] = [];

@@ -180,7 +180,7 @@ export class ReviewCommentsGroup extends RibbonGroupBase {
      * @private
      */
     public updateSelection(): void {
-        const hasComments: boolean = this.documentEditor.documentHelper.comments.length > 0;
+        const hasComments: boolean = this.documentEditor.documentHelper.owner.docxRenderer.comments.length > 0;
         const isCommentSelected: boolean = this.documentEditor.documentHelper.currentSelectedComment !== undefined;
         const ribbon: Ribbon = this.container.ribbon.ribbon;
         const currentContext: ContextType = this.documentEditor.selection.contextType;

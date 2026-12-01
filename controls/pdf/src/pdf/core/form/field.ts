@@ -6,7 +6,7 @@ import { _getItemValue, _checkField, _removeReferences, _removeDuplicateReferenc
 import { _PdfCheckFieldState, PdfFormFieldVisibility, _FieldFlag, PdfAnnotationFlag, PdfTextAlignment, PdfHighlightMode, PdfBorderStyle, PdfRotationAngle, PdfCheckBoxStyle, PdfFormFieldsTabOrder, PdfFillMode, PdfTextDirection, _PdfWordWrapType, _SignatureFlag, PdfCertificationFlag, RevocationStatus, SignatureStatus, RevocationType } from './../enumerator';
 import { PdfPage } from './../pdf-page';
 import { PdfDocument } from './../pdf-document';
-import { _PdfBaseStream } from './../base-stream';
+import { _PdfBaseStream, _PdfStream } from './../base-stream';
 import { PdfTemplate } from './../graphics/pdf-template';
 import { PdfStringFormat, PdfVerticalAlignment } from './../fonts/pdf-string-format';
 import { PdfGraphics, PdfGraphicsState, _TextRenderingMode, _PdfTransformationMatrix, PdfBrush, PdfPen } from './../graphics/pdf-graphics';
@@ -28,6 +28,7 @@ import { _ICipherParam } from '../security/digital-signature/signature/pdf-inter
 import { _PdfUniqueEncodingElement } from '../security/digital-signature/asn1/unique-encoding-element';
 import { _PdfRsaPublicKeyParam } from '../security/digital-signature/signature/ron-cipher';
 import { initializeTelemetryFeature } from '@syncfusion/ej2-base';
+import { _TrueTypeMetrics, _TrueTypeReader } from '../fonts/ttf-reader';
 /**
  * `PdfField` class represents the base class for form field objects.
  * ```typescript
@@ -182,6 +183,12 @@ export abstract class PdfField {
      * @private
      */
     _complexScript: boolean = false;
+    /**
+     * Stores the font used while editing the field content.
+     *
+     * @private
+     */
+    _editingFont: any; // eslint-disable-line
     /**
      * String formatting applied to field text.
      *
@@ -383,6 +390,9 @@ export abstract class PdfField {
      */
     set complexScript(value: boolean) {
         this._complexScript = value;
+        if (value && this._font instanceof PdfTrueTypeFont && this._crossReference && this._crossReference._document) {
+            this._initializeFont(this._font);
+        }
     }
     /**
      * Returns the effective complex-script state combining the field-level and form-level settings.
@@ -2301,10 +2311,17 @@ export abstract class PdfField {
             }
         }
         fontDict.update(keyName.name, reference);
+        let editingFontName: string = keyName.name;
+        if (this._effectiveComplexScript && this._font instanceof PdfTrueTypeFont) {
+            const editingName: string = this._registerEditingFont(this._font, fontDict);
+            if (editingName) {
+                editingFontName = editingName;
+            }
+        }
         resource._updated = true;
         document.form._dictionary.update('DR', resource);
         document.form._dictionary._updated = true;
-        this._fontName = keyName.name;
+        this._fontName = editingFontName;
         const defaultAppearance: _PdfDefaultAppearance = new _PdfDefaultAppearance();
         defaultAppearance.fontName = this._fontName;
         defaultAppearance.fontSize = this._font._size;
@@ -2324,6 +2341,65 @@ export abstract class PdfField {
         if (isReference) {
             resource._updated = true;
         }
+    }
+    /**
+     * Registers a simple (non Type0) embedded TrueType font used by the default appearance (`/DA`, `/DR`).
+     *
+     * @private
+     * @param {PdfTrueTypeFont} font - The TrueType font to embed.
+     * @param {_PdfDictionary} fontDict - The `/DR` font dictionary to register the font in.
+     * @returns {string} The resource name of the editing font, or `null` when it cannot be created.
+     */
+    _registerEditingFont(font: PdfTrueTypeFont, fontDict: _PdfDictionary): string {
+        if (this._editingFont && this._editingFont.source === font) {
+            fontDict.update(this._editingFont.name, this._editingFont.reference);
+            return this._editingFont.name;
+        }
+        const reader: _TrueTypeReader = font._fontInternal ? font._fontInternal._ttfReader : null;
+        if (!reader || !reader._fontData || reader._isOpenType) {
+            return null;
+        }
+        const metrics: _TrueTypeMetrics = reader._metrics;
+        const widths: number[] = [];
+        for (let code: number = 32; code <= 255; code++) {
+            widths.push(Math.round(metrics._widthTable[<number>code] || 0));
+        }
+        const baseFont: string = reader._getFontName().replace(/^[A-Z]{6}\+/, '').replace(/\s/g, '');
+        const stream: _PdfStream = new _PdfStream(reader._fontData, new _PdfDictionary(this._crossReference));
+        stream.dictionary.update('Length1', reader._fontData.length);
+        stream.dictionary._updated = true;
+        const streamReference: _PdfReference = this._crossReference._getNextReference();
+        this._crossReference._cacheMap.set(streamReference, stream);
+        const descriptor: _PdfDictionary = new _PdfDictionary(this._crossReference);
+        descriptor.update('Type', _PdfName.get('FontDescriptor'));
+        descriptor.update('FontName', _PdfName.get(baseFont));
+        descriptor.update('Flags', 32);
+        descriptor.update('FontBBox', [metrics._fontBox[0], metrics._fontBox[3], metrics._fontBox[2], metrics._fontBox[1]]);
+        descriptor.update('ItalicAngle', metrics._italicAngle);
+        descriptor.update('Ascent', metrics._winAscent);
+        descriptor.update('Descent', metrics._winDescent);
+        descriptor.update('CapHeight', metrics._capHeight);
+        descriptor.update('StemV', metrics._stemV);
+        descriptor.update('FontFile2', streamReference);
+        descriptor._updated = true;
+        const descriptorReference: _PdfReference = this._crossReference._getNextReference();
+        this._crossReference._cacheMap.set(descriptorReference, descriptor);
+        const dictionary: _PdfDictionary = new _PdfDictionary(this._crossReference);
+        dictionary.update('Type', _PdfName.get('Font'));
+        dictionary.update('Subtype', _PdfName.get('TrueType'));
+        dictionary.update('BaseFont', _PdfName.get(baseFont));
+        dictionary.update('Encoding', _PdfName.get('WinAnsiEncoding'));
+        dictionary.update('FirstChar', 32);
+        dictionary.update('LastChar', 255);
+        dictionary.update('Widths', widths);
+        dictionary.update('FontDescriptor', descriptorReference);
+        dictionary._updated = true;
+        const reference: _PdfReference = this._crossReference._getNextReference();
+        this._crossReference._cacheMap.set(reference, dictionary);
+        const name: string = _getNewGuidString();
+        fontDict.update(name, reference);
+        this._editingFont = {name: name, reference: reference, source: font};
+        return name;
     }
     /**
      * Draws a rectangular control background, border and bevel or inset shadows.

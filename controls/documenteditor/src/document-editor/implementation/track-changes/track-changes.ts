@@ -1,76 +1,71 @@
 /* eslint-disable  */
-import { RevisionType, RevisionActionType } from '../../base/types';
+import {
+    BlockContainer, BlockWidget, BookmarkElementBox, CommentCharacterElementBox, ContentControl,
+    Dictionary,
+    EditRangeEndElementBox, EditRangeStartElementBox, ElementBox, FieldElementBox, FootnoteElementBox, HeaderFooterWidget,
+    LineWidget, ListTextElementBox, ParagraphInfo, ParagraphWidget, RevisionActionType, RevisionType,
+    ShapeBase, ShapeElementBox, TableCellWidget, TableRowWidget, TableWidget, WCharacterFormat, WRowFormat, Widget,
+} from '@syncfusion/ej2-docx-renderer';
+
 import { isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { DocumentEditor } from '../../document-editor';
-import { ShapeBase, ElementBox, ParagraphWidget, TableRowWidget, TableWidget, TableCellWidget, BookmarkElementBox, FootnoteElementBox, Widget, BlockWidget, FieldElementBox, HeaderFooterWidget, ShapeElementBox, CommentCharacterElementBox, LineWidget, BlockContainer, ListTextElementBox, ContentControl, EditRangeEndElementBox, EditRangeStartElementBox } from '../viewer/page';
-import { WCharacterFormat } from '../format/character-format';
-import { WRowFormat } from '../format/row-format';
+import { RevisionBase, DocxRevision, RevisionCollectionBase } from '@syncfusion/ej2-docx-renderer';
+
 import { Selection, TextPosition } from '../selection';
-import { HelperMethods, ParagraphInfo, SelectedCommentInfo } from '../editor/editor-helper';
+
 import { BaseHistoryInfo, EditorHistory } from '../editor-history';
-import { Dictionary, RevisionActionEventArgs, revisionActionEvent } from '../../base/index';
+import { revisionActionEvent, RevisionActionEventArgs } from '../../base/index';
 import { ChangesSingleView } from '../track-changes/track-changes-pane';
+import { HelperMethods, SelectedCommentInfo } from '../index';
 
-/**
- * The revision class which holds the information related to changes made in the document
- */
-export class Revision {
-    /**
-     * @private
-     */
-    public ownerNode: ParagraphWidget | WCharacterFormat | WRowFormat;
+export class Revision extends RevisionBase {
 
-    /**
-     * Gets or sets the author name who made the change
-     */
-    public author: string = null;
-    /**
-     * Indicates when the track changes made
-     */
-    public date: string = null;
-    /**
-     * Indicates the type of track changes revision
-     */
-    public revisionType: RevisionType;
-    /**
-     * To set the custom data value. 
-     */
-    public customData: string = null;
-    /**
-     * Holds the reference of the items which are under this revision.
-     *
-     * @private
-     */
-    private range: (WCharacterFormat | WRowFormat | ElementBox)[];
-    /**
-     * @private
-     */
-    public revisionID: string = '';
+
     private owner: DocumentEditor;
-    /**
-     * Used to update cursor position by ensuring items were removed or not
-     */
+
     private isContentRemoved: boolean = false;
+
     private isTableRevision: boolean = false;
-    /**
-     * Indicates whether to skip unlinking ranges for table elements.
-     */
+
     private canSkipTableItems: boolean = false;
+
     private skipUnLinkElement: boolean = false;
 
-    /**
-     * Private
-     */
-    public hasChanges: boolean = false;
+    public constructor(
+        documentHelper: DocumentEditor,
+        author: string,
+        date: string,
+        ownerNode?: ParagraphWidget | WCharacterFormat | WRowFormat) {
 
-    public constructor(documentHelper: DocumentEditor, author: string, date: string, ownerNode?: ParagraphWidget | WCharacterFormat | WRowFormat) {
+        super();
         this.author = author;
         if (isNullOrUndefined(this.author)) {
-            this.author = "Unknown";
+            this.author = 'Unknown';
         }
         this.date = date;
-        this.owner = documentHelper;
         this.ownerNode = ownerNode;
+        this.owner = documentHelper;
+    }
+
+    /**
+     * @private
+     * Copies identity fields onto an editor Revision. Used when a renderer DocxRevision
+     * must be promoted before accept/reject/select.
+     */
+    public static fromDocxRevision(source: DocxRevision | RevisionBase, owner?: DocumentEditor): Revision {
+        if (source instanceof Revision) {
+            if (!isNullOrUndefined(owner)) {
+                source.owner = owner;
+            }
+            return source;
+        }
+        const revision: Revision = new Revision(owner, source.author, source.date, source.ownerNode);
+        revision.revisionID = source.revisionID;
+        revision.revisionType = source.revisionType;
+        revision.customData = source.customData;
+        revision.range = source.range;
+        revision.hasChanges = true;
+        return revision;
     }
 
     /**
@@ -224,7 +219,8 @@ export class Revision {
             let editorHistory: EditorHistory = this.owner.editorHistoryModule;
             if (editorHistory.currentHistoryInfo && (editorHistory.currentHistoryInfo.action === 'Accept All' || editorHistory.currentHistoryInfo.action === 'Reject All')) {
                 if (this.owner.documentHelper.blockToShift) {
-                    this.owner.documentHelper.layout.shiftLayoutedItems(false);
+                    this.owner.editorModule.publishSelectionEndParagraph();
+                    this.owner.documentHelper.docxRenderer.layout.shiftLayoutedItems(false);
                 }
             }
             editorHistory.updateHistory();
@@ -248,7 +244,7 @@ export class Revision {
         if (!isGroupAcceptOrReject) {
             if (this.owner.selectionModule.start.paragraph.isInsideTable) {
                 let table: TableWidget = (this.owner.selectionModule.start.paragraph.containerWidget as TableCellWidget).ownerTable;
-                this.owner.documentHelper.layout.reLayoutTable(table);
+                this.owner.documentHelper.docxRenderer.layout.reLayoutTable(table);
             }
             this.owner.editorModule.reLayout(this.owner.selectionModule);
         }
@@ -275,7 +271,7 @@ export class Revision {
                 }
                 if (this.owner.selectionModule.start.paragraph.isInsideTable) {
                     let table: TableWidget = (this.owner.selectionModule.start.paragraph.containerWidget as TableCellWidget).ownerTable;
-                    this.owner.documentHelper.layout.reLayoutTable(table);
+                    this.owner.documentHelper.docxRenderer.layout.reLayoutTable(table);
                 }
                 this.owner.selection.isModifyingSelectionInternally = false;
                 this.owner.selection.selectPosition(start, end, true);
@@ -339,6 +335,9 @@ export class Revision {
      * @returns {void}
      */
     public accept(): void {
+        if (!(this instanceof Revision) || isNullOrUndefined(this.owner)) {
+            return;
+        }
         initializeTelemetryFeature('TrackChanges', 'DOCXEditor');
         const eventArgs: RevisionActionEventArgs = { author: this.author, cancel: false, revisionType: this.revisionType, actionType: 'Accept', source: this };
         this.owner.trigger(revisionActionEvent, eventArgs);
@@ -364,6 +363,9 @@ export class Revision {
      * Method which rejects the selected revision, revision marks will be removed leaving the original content.
      */
     public reject(): void {
+        if (!(this instanceof Revision) || isNullOrUndefined(this.owner)) {
+            return;
+        }
         initializeTelemetryFeature('TrackChanges', 'DOCXEditor');
         const eventArgs: RevisionActionEventArgs = { author: this.author, cancel: false, revisionType: this.revisionType, actionType: 'Reject', source: this };
         this.owner.trigger(revisionActionEvent, eventArgs);
@@ -389,7 +391,16 @@ export class Revision {
      * Select the current revision.
      */
     public select(): void {
+        if (!(this instanceof Revision) || isNullOrUndefined(this.owner)) {
+            return;
+        }
         this.owner.selectionModule.selectRevision(this);
+    }
+    /**
+     * @private
+     */
+    public hasOwner(): boolean {
+        return !isNullOrUndefined(this.owner);
     }
     /**
      * Unlinks revision and its assosiated range 
@@ -478,8 +489,10 @@ export class Revision {
             const startIndex: string = this.owner.selection.getHierarchicalIndex(paragraphInfo.paragraph, paragraphInfo.offset.toString());
             const endIndex: string = this.owner.selection.getHierarchicalIndex(endParagraphInfo.paragraph, endParagraphInfo.offset.toString());
             if (this.owner.documentHelper.isFollowedListLayoutRequired) {
-                let paragraph: ParagraphWidget = paragraphInfo.paragraph.combineWidget(this.owner.viewer) as ParagraphWidget;
-                this.owner.documentHelper.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined);
+                let paragraph: ParagraphWidget = paragraphInfo.paragraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget;
+                const isEmptySelection: boolean = this.owner.editorHistoryModule &&
+                this.owner.editorHistoryModule.currentBaseHistoryInfo ? this.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;      
+                this.owner.documentHelper.docxRenderer.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined, isEmptySelection);
                 const startPos: TextPosition = this.owner.selection.getTextPosBasedOnLogicalIndex(startIndex);
                 start.setPositionInternal(startPos);
                 const endPos: TextPosition = this.owner.selection.getTextPosBasedOnLogicalIndex(endIndex);
@@ -493,7 +506,7 @@ export class Revision {
             if (this.owner.enableCollaborativeEditing) {
                 this.owner.editorHistoryModule.currentBaseHistoryInfo.createAcceptRejectRowOperation('RemoveRowTrack', currentRow);
             }
-            this.owner.editorModule.cloneTableToHistoryInfo(tableWidget.combineWidget(this.owner.viewer) as TableWidget);
+            this.owner.editorModule.cloneTableToHistoryInfo(tableWidget.combineWidget(this.owner.docxRenderer.viewer) as TableWidget);
         }
 
         removeChanges = removeChanges && !this.canSkipTableItems;
@@ -513,7 +526,9 @@ export class Revision {
             this.isContentRemoved = true;
             let skipRelayout: boolean = !isNullOrUndefined(currentPara) && !isNullOrUndefined(currentPara.bodyWidget) && currentPara.bodyWidget instanceof HeaderFooterWidget && (isNullOrUndefined(currentPara.bodyWidget.page) || (!isNullOrUndefined(currentPara.bodyWidget.page) && currentPara.bodyWidget.page.index === -1))
             if (!skipRelayout && !this.owner.selectionModule.start.paragraph.isInsideTable) {
-                this.owner.documentHelper.layout.reLayoutParagraph(currentPara, 0, 0);
+                const isEmptySelection: boolean = this.owner.editorHistoryModule &&
+                this.owner.editorHistoryModule.currentBaseHistoryInfo ? this.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;      
+                this.owner.documentHelper.docxRenderer.layout.reLayoutParagraph(currentPara, 0, 0, undefined, undefined, isEmptySelection);
             }
             if (isNullOrUndefined(currentPara.childWidgets)) {
                 const textPosition: TextPosition = this.owner.selectionModule.getTextPosBasedOnLogicalIndex(this.owner.selectionModule.editPosition);
@@ -542,7 +557,7 @@ export class Revision {
             this.owner.editorHistoryModule.currentBaseHistoryInfo.isAcceptOrReject = isFromAccept ? 'Accept' : 'Reject';
         } else if (item instanceof WRowFormat && removeChanges) {
             let tableWidget: TableWidget = (item as WRowFormat).ownerBase.ownerTable;
-            tableWidget = tableWidget.combineWidget(this.owner.viewer) as TableWidget;
+            tableWidget = tableWidget.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
             let currentRow: TableRowWidget = item.ownerBase as TableRowWidget;
             this.owner.editor.addRemovedRevisionInfo(item);
             this.removeAllRevisionsFromItem(item);
@@ -665,7 +680,7 @@ export class Revision {
         let elementPara: ParagraphWidget = element.paragraph;
         if (elementPara.characterFormat.revisionLength > 0) {
             for (let i: number = 0; i < elementPara.characterFormat.revisionLength; i++) {
-                let currentRevision: Revision = elementPara.characterFormat.getRevision(i);
+                let currentRevision: Revision = elementPara.characterFormat.getRevision(i) as Revision;
                 let rangeIndex: number = currentRevision.getRange().indexOf(element);
                 if (rangeIndex >= 0 && currentRevision.revisionID === this.revisionID) {
                     return true;
@@ -704,86 +719,90 @@ export class Revision {
         return false;
     }
 
-    /**
-     * @private
-     *
-     */
     public destroy(): void {
-        this.author = undefined;
-        this.revisionType = undefined;
-        this.revisionID = undefined;
-        this.date = undefined;
-        this.range = [];
-        this.range = undefined;
         this.owner = undefined;
-        this.ownerNode = undefined;
-        this.customData = undefined;
+        super.destroy();
     }
+
     /**
      * @private
-     * @returns {Revision} - Returns revision
      */
+    public cloneRevision(): Revision {
+        return this.clone();
+    }
+
     public clone(): Revision {
         if (this.canSkipCloning()) {
             return this;
         }
 
-        let revision: Revision = new Revision(undefined, this.author, this.date);
-        revision.revisionID = this.revisionID;
-        revision.revisionType = this.revisionType;
-        revision.customData = this.customData;
-        return revision;
-    }
+        const revision: Revision =
+            new Revision(undefined, this.author, this.date);
 
-    /**
-     * @private
-     */
-    public cloneRevision() : Revision {
-        let revision: Revision = new Revision(this.owner, this.author, this.date);
         revision.revisionID = this.revisionID;
         revision.revisionType = this.revisionType;
-        revision.author = this.author;
-        revision.date = this.date;
         revision.customData = this.customData;
+
         return revision;
-    }
-    /**
-     * Method to clone the revisions for the element
-     * 
-     * @param {Revision[]} revisions - revision array.
-     * @returns {string[]} - returns clones revisions.
-     */
-    public static cloneRevisions(revisions: Revision[]): string[] {
-        let clonedRevisions: string[] = [];
-        for (let i: number = 0; i < revisions.length; i++) {
-            clonedRevisions.push(revisions[i].revisionID);
-        }
-        return clonedRevisions;
     }
 
 }
 /**
  * Represents the revision collections in the document.
  */
-export class RevisionCollection {
+export class RevisionCollection extends RevisionCollectionBase {
 
     /**
      * @private
      */
     public groupedView: Dictionary<ChangesSingleView, Revision[]>;
+
     /**
      * @private
      */
     public revisions: Revision[] = [];
+
     /**
      * @private
      */
     public changes: Revision[] = [];
+
     /**
      * @private
      */
     public isAcceptAllOrRejectAll: boolean = false;
+
     private owner: DocumentEditor;
+
+    public constructor(owner: DocumentEditor) {
+        super();
+        this.owner = owner;
+    }
+
+    /**
+     * @private
+     * SFDT open can leave DocxRevision instances in the collection when the revision factory
+     * was not applied. Promote them so accept/reject/select are available and ranges refresh.
+     */
+    public ensureEditorRevisions(): void {
+        if (isNullOrUndefined(this.owner) || isNullOrUndefined(this.owner.editorModule)) {
+            return;
+        }
+        for (let i: number = 0; i < this.revisions.length; i++) {
+            const current: Revision = this.revisions[i];
+            if (!(current instanceof Revision) || !current.hasOwner()) {
+                this.revisions[i] = this.owner.editorModule.ensureEditorRevision(current);
+            }
+        }
+        for (let i: number = 0; i < this.changes.length; i++) {
+            const current: Revision = this.changes[i];
+            if (!(current instanceof Revision) || !current.hasOwner()) {
+                this.changes[i] = this.owner.editorModule.ensureEditorRevision(current);
+            }
+        }
+    }
+
+
 
     /**
      * @private
@@ -798,12 +817,7 @@ export class RevisionCollection {
     public get length(): number {
         return this.revisions.length;
     }
-
-    public constructor(owner: DocumentEditor) {
-        this.owner = owner;
-    }
-
-
+     
     /**
      * @private
      */
@@ -932,8 +946,7 @@ export class RevisionCollection {
         }
         return undefined;
     }
-
-    /**
+        /**
      * @private
      */
     public addRevision(revision: Revision): void {
@@ -1027,7 +1040,7 @@ export class RevisionCollection {
             const range = nextRevision.getRange(true);
             if (range.length > 0) {
                 const node: ElementBox | WCharacterFormat | WRowFormat = range[range.length - 1];
-                const revisions: Revision[] = node.getAllRevision();
+                const revisions: Revision[] = node.getAllRevision() as Revision[];
                 for (let i: number = 0; i < revisions.length; i++) {
                     const revision: Revision = revisions[i];
                     if (previousRevision.author === revision.author && revision.revisionType === previousRevision.revisionType) {
@@ -1086,7 +1099,7 @@ export class RevisionCollection {
             const range = previousRevision.getRange(true);
             if (range.length > 0) {
                 const node: ElementBox | WCharacterFormat | WRowFormat = range[range.length - 1];
-                const revisions: Revision[] = node.getAllRevision();
+                const revisions: Revision[] = node.getAllRevision() as Revision[];
                 for (let i: number = 0; i < revisions.length; i++) {
                     const revision: Revision = revisions[i];
                     const singleView: ChangesSingleView = this.owner.trackChangesPane.changes.get(revision);
@@ -1161,12 +1174,12 @@ export class RevisionCollection {
     /**
      * @private
      */
-    public isSameRevisionType(previousRevision: Revision[], currentRevision: Revision, commonRevision: Revision[], skipAuthorCheck: boolean): boolean {
+    public isSameRevisionType(previousRevision: RevisionBase[], currentRevision: Revision, commonRevision: Revision[], skipAuthorCheck: boolean): boolean {
         for (let i: number = 0; i < previousRevision.length; i++) {
             const isSameType = previousRevision[i].revisionType === currentRevision.revisionType;
             const isSameAuthor = previousRevision[i].author === currentRevision.author;
             if ((skipAuthorCheck && isSameType) || (!skipAuthorCheck && isSameType && isSameAuthor)) {
-                commonRevision.push(previousRevision[i]);
+                commonRevision.push(previousRevision[i] as Revision);
                 return true;
             }
         }
@@ -1241,7 +1254,9 @@ export class RevisionCollection {
     /**
      * @private
      */
-    public combineWithNextRevision(currentRevision: Revision, nextRevision: Revision): void {
+    public combineWithNextRevision(currentRevision: RevisionBase, nextRevision: RevisionBase): void {
+        currentRevision = currentRevision as Revision;
+        nextRevision = nextRevision as Revision;
         const currentChangeView = this.owner.trackChangesPane.changes.get(currentRevision);
         const nextChangeView = this.owner.trackChangesPane.changes.get(nextRevision);
         if (!isNullOrUndefined(currentChangeView) && !isNullOrUndefined(nextChangeView) && currentChangeView !== nextChangeView) {
@@ -1307,6 +1322,9 @@ export class RevisionCollection {
      * @returns {void}
      */
     public handleRevisionCollection(isfromAcceptAll: boolean, changes?: Revision[]): void {
+        if (isNullOrUndefined(changes)) {
+            this.ensureEditorRevisions();
+        }
         let selection: Selection = this.owner.selectionModule;
         let startPos: TextPosition = selection.start;
         let endPos: TextPosition = selection.end;
@@ -1327,6 +1345,7 @@ export class RevisionCollection {
         }
         this.isAcceptAllOrRejectAll = true;
         while (revisionCollec.length > 0) {
+            revisionCollec[0] = this.owner.editorModule.ensureEditorRevision(revisionCollec[0]);
             if (revisionCollec[0].getRange(false).length !== 0) {
                 if (isfromAcceptAll) {
                     revisionCollec[0].accept();
@@ -1348,28 +1367,34 @@ export class RevisionCollection {
         this.owner.editorModule.isSkipOperationsBuild = false;
     }
 
+    /**
+     * @private
+     */
     public clear(): void {
         this.changes = [];
         this.revisions = [];
     }
+
     /**
      * Disposes the internal objects which are maintained.
+     *
      * @private
      */
     public destroy(): void {
         if (this.changes) {
             for (let i: number = 0; i < this.changes.length; i++) {
-                let revision: Revision = this.changes[i] as Revision;
-                revision.destroy();
+                const revision: Revision = this.changes[i as number];
+                if (!isNullOrUndefined(revision)) {
+                    revision.destroy();
+                }
             }
-            this.changes = [];
         }
+        this.changes = [];
         if (this.groupedView) {
             this.groupedView.clear();
         }
         this.groupedView = undefined;
         this.revisions = [];
-        this.changes = undefined;
         this.owner = undefined;
     }
 }

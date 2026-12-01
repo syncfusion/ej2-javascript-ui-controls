@@ -1,4 +1,5 @@
-import { DocumentEditor, ContextType, TableOfContentsSettings, FieldElementBox } from '../../document-editor/index';
+import { DocumentEditor, ContextType, TableOfContentsSettings } from '../../document-editor/index';
+import { FieldElementBox } from '@syncfusion/ej2-docx-renderer';
 import { createElement, L10n, classList, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Button, CheckBox } from '@syncfusion/ej2-buttons';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';

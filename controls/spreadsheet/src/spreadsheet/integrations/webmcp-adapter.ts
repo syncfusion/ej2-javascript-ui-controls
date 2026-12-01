@@ -719,11 +719,11 @@ const webMcpTools : WebMcpTool[] = [
         annotations: {
             readOnlyHint: false
         },
-        description: 'Opens the export dialog so the user can save the spreadsheet in a chosen format (xlsx, csv, pdf, etc.). Use only when the user explicitly asks to save or export; do not call this automatically at the end of other operations.',
+        description: 'Opens the export dialog so the user can save the spreadsheet in a chosen format (xlsx, xls, xlsb, csv, pdf, etc.). Use only when the user explicitly asks to save or export; do not call this automatically at the end of other operations.',
         inputSchema: {
             type: 'object',
             properties: {
-                saveType: { type: 'string', enum: ['xlsx', 'xls', 'csv', 'pdf'] }
+                saveType: { type: 'string', enum: ['xlsx', 'xls', 'xlsb', 'csv', 'pdf'] }
             }
         },
         outputSchema: {

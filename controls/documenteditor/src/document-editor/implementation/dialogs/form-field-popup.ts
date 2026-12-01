@@ -2,12 +2,14 @@ import { createElement, isNullOrUndefined, classList } from '@syncfusion/ej2-bas
 import { TextBox, NumericTextBox } from '@syncfusion/ej2-inputs';
 import { Button } from '@syncfusion/ej2-buttons';
 import { Popup } from '@syncfusion/ej2-popups';
-import { FieldElementBox, TextFormField, FormField, DropDownFormField, CheckBoxFormField } from '../viewer/page';
-import { Point } from '../editor/editor-helper';
+import {
+    CheckBoxFormField, DropDownFormField, FieldElementBox, FormField, Point, TextFormField, TextFormFieldType
+} from '@syncfusion/ej2-docx-renderer';
+
 import { DateTimePicker, ChangedEventArgs } from '@syncfusion/ej2-calendars';
 import { DocumentEditor } from '../../document-editor';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
-import { TextFormFieldType } from '../../base/types';
+
 import { afterFormFieldFillEvent, FormFieldFillEventArgs } from '../../base/index';
 
 /**
@@ -250,7 +252,7 @@ export class FormFieldPopUp {
             if (formFieldData) {
                 if (formFieldData instanceof TextFormField) {
                     let resultText: string = formField.resultText;
-                    const rex: RegExp = RegExp(this.owner.documentHelper.textHelper.getEnSpaceCharacter(), 'gi');
+                    const rex: RegExp = RegExp(this.owner.docxRenderer.textHelper.getEnSpaceCharacter(), 'gi');
                     if (resultText.replace(rex, '') === '') {
                         resultText = '';
                     }

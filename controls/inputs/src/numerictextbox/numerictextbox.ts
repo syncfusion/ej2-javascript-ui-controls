@@ -397,6 +397,10 @@ export class NumericTextBox extends Component<HTMLInputElement> implements INoti
             if (this.element.hasAttribute('name')) {
                 this.element.removeAttribute('name');
             }
+            if (this.element.hasAttribute('id')) {
+                input.setAttribute('id', this.element.getAttribute('id'));
+                this.element.removeAttribute('id');
+            }
             this.element.classList.remove('e-control', 'e-numerictextbox');
             this.element.appendChild(input);
             this.element = <HTMLInputElement>input;

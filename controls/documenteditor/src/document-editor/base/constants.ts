@@ -69,8 +69,6 @@ export const internalStyleCollectionChange: string = 'internalStyleCollectionCha
 /** @hidden */
 export const internalAsyncPagesVisible: string = 'internalAsyncPagesVisible';
 /** @hidden */
-export const defaultFont: string = 'Times New Roman';
-/** @hidden */
 export const internalAutoResize: string = 'internalAutoResize';
 /** @hidden */
 export const beforeAutoResize: string = 'beforeAutoResize';

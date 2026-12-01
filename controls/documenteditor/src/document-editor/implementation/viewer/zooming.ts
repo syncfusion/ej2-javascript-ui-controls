@@ -1,4 +1,5 @@
-import { LayoutViewer, DocumentHelper } from './viewer';
+import { DocumentHelper } from './document-helper';
+import { LayoutViewer } from './viewer';
 import { isNullOrUndefined, Browser } from '@syncfusion/ej2-base';
 
 /**
@@ -53,7 +54,7 @@ export class Zoom {
             event.preventDefault();
             const viewerLeft: number = this.documentHelper.viewerContainer.getBoundingClientRect().left;
             const pageX: number = event.pageX - viewerLeft;
-            if (pageX < this.documentHelper.pageContainer.offsetWidth) {
+            if (pageX < this.documentHelper.owner.docxRenderer.pageContainer.offsetWidth) {
                 let isFirefFox: RegExpMatchArray;
                 if (navigator !== undefined) {
                     isFirefFox = navigator.userAgent.match('Firefox');

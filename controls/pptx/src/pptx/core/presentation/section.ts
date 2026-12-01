@@ -94,6 +94,9 @@ export class Section {
     /**
      * Moves this section to a new index in the section list.
      *
+     * @remarks The section's slides move with it in `p:sldIdLst`, as one contiguous
+     * block. PowerPoint derives the visible section order from that slide order, so
+     * reordering `p14:section` alone would not change what PowerPoint shows.
      * @param {number} index - Destination index. The section currently at that index shifts right.
      * @returns {void} Nothing.
      */

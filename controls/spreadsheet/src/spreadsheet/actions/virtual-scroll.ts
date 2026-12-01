@@ -538,27 +538,27 @@ export class VirtualScroll {
             if (!this.parent.scrollSettings.isFinite || args.isUpdate) {
                 const scroll: HTMLElement = this.parent.element.querySelector('.e-scroller .e-virtualtrack') as HTMLElement;
                 if (!scroll) { return; }
-                const scrollWidth: number = parseInt(scroll.style.width, 10);
+                const scrollWidth: number = parseFloat(scroll.style.width);
                 const newWidth: number = width + this.translateX + this.parent.viewport.beforeFreezeWidth;
                 if (newWidth > scrollWidth) {
                     const diff: number = newWidth - scrollWidth; scroll.style.width = scrollWidth + diff + 'px';
                 } else {
                     const diff: number = scrollWidth - newWidth;
                     const vTrack: HTMLElement = this.parent.getMainContent().getElementsByClassName('e-virtualtrack')[0] as HTMLElement;
-                    if (scrollWidth - diff < parseInt(vTrack.style.width, 10)) { scroll.style.width = vTrack.style.width; }
+                    if (scrollWidth - diff < parseFloat(vTrack.style.width)) { scroll.style.width = vTrack.style.width; }
                 }
             }
         } else if (!this.parent.scrollSettings.isFinite) {
             const vTrack: HTMLElement = this.parent.getMainContent().getElementsByClassName('e-virtualtrack')[0] as HTMLElement;
-            const vTrackHeight: number =
-                parseInt(vTrack.style.height, 10); const height: number = this.content.getBoundingClientRect().height;
+            const vTrackHeight: number = parseFloat(vTrack.style.height);
+            const height: number = this.content.getBoundingClientRect().height;
             const newHeight: number = height + this.translateY + this.parent.viewport.beforeFreezeHeight;
             if (newHeight > vTrackHeight) {
                 const diff: number = newHeight - vTrackHeight; vTrack.style.height = vTrackHeight + diff + 'px';
             } else {
                 const diff: number = vTrackHeight - newHeight;
                 const hVTrack: HTMLElement = this.parent.getRowHeaderContent().getElementsByClassName('e-virtualtrack')[0] as HTMLElement;
-                if (vTrackHeight - diff < parseInt(hVTrack.style.height, 10)) { vTrack.style.height = hVTrack.style.height; }
+                if (vTrackHeight - diff < parseFloat(hVTrack.style.height)) { vTrack.style.height = hVTrack.style.height; }
             }
         }
     }
@@ -726,8 +726,8 @@ export class VirtualScroll {
             if (args.isRender) {
                 this.translateY -= args.height;
             } else {
-                const height: number = parseInt(
-                    (this.parent.getMainContent().getElementsByClassName('e-virtualtrack')[0] as HTMLElement).style.height, 10);
+                const height: number = parseFloat(
+                    (this.parent.getMainContent().getElementsByClassName('e-virtualtrack')[0] as HTMLElement).style.height);
                 if (args.isHide) {
                     this.updateVTrack(this.rowHeader, height - args.height, 'height');
                     this.setThresholdHeight(

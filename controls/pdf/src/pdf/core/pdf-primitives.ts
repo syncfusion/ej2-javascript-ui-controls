@@ -291,11 +291,15 @@ export class _PdfDictionary {
             if (prevValue !== null && typeof prevValue !== 'undefined' && prevValue instanceof _PdfReference && this._crossReference) {
                 prevValue = this._crossReference._fetch(prevValue);
             }
+            const isSameArray = Array.isArray(prevValue) && Array.isArray(value) && prevValue.length === value.length &&
+                prevValue.every((item: any, index: number) => item === value[index]);
             if (prevValue !== value) {
                 this._map[key] = value;
-                this._updated = true;
-                if ((this as any)._parentDictionary) {
-                    (this as any)._parentDictionary._updated = true;
+                if (!isSameArray) {
+                    this._updated = true;
+                    if ((this as any)._parentDictionary) { // eslint-disable-line
+                        (this as any)._parentDictionary._updated = true; // eslint-disable-line
+                    }
                 }
             }
         } else {

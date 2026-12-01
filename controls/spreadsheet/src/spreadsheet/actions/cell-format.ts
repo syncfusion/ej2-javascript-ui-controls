@@ -8,6 +8,7 @@ import { CellStyleExtendedModel, CellModel, beginAction, isHeightCheckNeeded, CF
 import { getSwapRange, skipHiddenIdx, isHiddenCol, isImported, getFormattedCellObject, NumberFormatArgs } from '../../workbook/index';
 import { removeClass } from '@syncfusion/ej2-base';
 import { deleteChart, deleteImage } from '../common/index';
+import { updateCell } from '../../workbook/common/util';
 /**
  * CellFormat module allows to format the cell styles.
  */
@@ -468,6 +469,23 @@ export class CellFormat {
         return size === 'thin' ? 1 : (size === 'medium' ? 2 : (size === 'thick' ? 3 : (parseInt(size, 10) || 1)));
     }
 
+    private getClearCellModel(type: string): CellModel {
+        const cell: CellModel = {};
+        if (type === 'Clear Contents' || type === 'Clear All') {
+            cell.value = ''; cell.formula = '';
+        }
+        if (type === 'Clear Formats' || type === 'Clear All') {
+            cell.format = 'General'; cell.style = {}; cell.wrap = false; cell.rowSpan = 1; cell.colSpan = 1;
+        }
+        if (type === 'Clear Hyperlinks' || type === 'Clear All') {
+            cell.hyperlink = '';
+        }
+        if (type === 'Clear All') {
+            cell.validation = {}; cell.comment = null; cell.notes = null;
+        }
+        return cell;
+    }
+
     private clearObj(args: { options: ClearOptions, isAction?: boolean, isFromUpdateAction?: boolean }): void {
         const options: ClearOptions = args.options;
         const isModelOnly: boolean = this.parent.paintSuspendCount > 0;
@@ -493,6 +511,7 @@ export class CellFormat {
         const overlayElements: HTMLCollection = this.parent.element.getElementsByClassName('e-ss-overlay-active');
         const isOverlay: boolean = overlayElements.length > 0;
         let clearCFArgs: CFArgs;
+        let cancelledCells: { [rowIdx: number]: { [colIdx: number]: boolean } };
         const isSelectAll: boolean = this.parent.element.getElementsByClassName('e-prev-highlight-bottom').length > 0;
         let eventArgs: { [key: string]: object | string | number } = { range: range, type: options.type, requestType: 'clear',
             sheetIndex: sheetIndex };
@@ -535,41 +554,66 @@ export class CellFormat {
                 this.parent.notify(clearCFRule, clearCFArgs);
                 (args as { cfClearActionArgs?: object }).cfClearActionArgs = clearCFArgs.cfClearActionArgs;
                 if (isClearAll) {
-                    this.parent.notify(cellValidation, { range: range, isRemoveValidation: true });
                     if (sRIdx === 0 && rangeIdx[1] === 0 && eRIdx >= sheet.usedRange.rowIndex  && rangeIdx[3] >= sheet.usedRange.colIndex) {
                         this.parent.setUsedRange(sRIdx, rangeIdx[1], sheet, false, true);
                     }
                 }
-                for (sRIdx; sRIdx <= eRIdx; sRIdx++) {
-                    sCIdx = rangeIdx[1];
-                    eCIdx = rangeIdx[3];
-                    for (sCIdx; sCIdx <= eCIdx; sCIdx++) {
-                        const cell: CellModel = getCell(sRIdx, sCIdx, sheet);
+            }
+            const isFormatClear: boolean = options.type === 'Clear Formats' || isClearAll;
+            for (sRIdx; sRIdx <= eRIdx; sRIdx++) {
+                sCIdx = rangeIdx[1];
+                eCIdx = rangeIdx[3];
+                for (sCIdx; sCIdx <= eCIdx; sCIdx++) {
+                    const cell: CellModel = getCell(sRIdx, sCIdx, sheet);
+                    if (!cell) { continue; }
+                    if (args.isAction && updateCell(
+                        this.parent as Workbook, sheet, { cell: this.getClearCellModel(options.type), rowIdx: sRIdx, colIdx: sCIdx,
+                            eventOnly: true })) {
+                        // Cell cancelled through `beforeCellUpdate`, so it is skipped in the clear operation.
+                        if (!cancelledCells) { cancelledCells = {}; }
+                        if (!cancelledCells[sRIdx as number]) { cancelledCells[sRIdx as number] = {}; }
+                        cancelledCells[sRIdx as number][sCIdx as number] = true;
+                        continue;
+                    }
+                    if (isFormatClear) {
                         const cellElem: HTMLElement = this.parent.getCell(sRIdx, sCIdx);
-                        if (cell) {
-                            if (isClearAll && cell.formula) {
-                                this.parent.notify(clearFormulaDependentCells, { cellRef: getRangeAddress([sRIdx, sCIdx, sRIdx, sCIdx]) });
+                        if (isClearAll && cell.formula) {
+                            this.parent.notify(clearFormulaDependentCells, { cellRef: getRangeAddress([sRIdx, sCIdx, sRIdx, sCIdx]) });
+                        }
+                        if (cell.wrap) {
+                            this.parent.notify(wrapEvent, { range: [sRIdx, sCIdx, sRIdx, sCIdx], wrap: false, sheet: sheet });
+                        }
+                        if (cell.hyperlink) {
+                            if (cellElem && !isSuspended) {
+                                removeClass(cellElem.querySelectorAll('.e-hyperlink'), 'e-hyperlink-style');
                             }
-                            if (cell.wrap) {
-                                this.parent.notify(wrapEvent, { range: [sRIdx, sCIdx, sRIdx, sCIdx], wrap: false, sheet: sheet });
-                            }
-                            if (cell.hyperlink) {
-                                if (cellElem && !isSuspended) {
-                                    removeClass(cellElem.querySelectorAll('.e-hyperlink'), 'e-hyperlink-style');
-                                }
-                                if (isClearAll) {
-                                    this.parent.removeHyperlink(sheet.name + '!' + getRangeAddress([sRIdx, sCIdx, sRIdx, sCIdx]));
-                                }
+                            if (isClearAll) {
+                                this.parent.removeHyperlink(sheet.name + '!' + getRangeAddress([sRIdx, sCIdx, sRIdx, sCIdx]));
                             }
                         }
                     }
                 }
             }
-            if (options.type === 'Clear Hyperlinks') {
-                this.parent.removeHyperlink(sheet.name + '!' + range);
+            const isHyperlinkClear: boolean = options.type === 'Clear Hyperlinks';
+            if (cancelledCells) {
+                if (isHyperlinkClear || isClearAll) {
+                    // Apply the range based removal only for the cells which are not cancelled through `beforeCellUpdate`.
+                    for (let rIdx: number = rangeIdx[0]; rIdx <= rangeIdx[2]; rIdx++) {
+                        for (let cIdx: number = rangeIdx[1]; cIdx <= rangeIdx[3]; cIdx++) {
+                            if (!(cancelledCells[rIdx as number] && cancelledCells[rIdx as number][cIdx as number])) {
+                                const cellAddress: string = sheet.name + '!' + getRangeAddress([rIdx, cIdx, rIdx, cIdx]);
+                                if (isHyperlinkClear) { this.parent.removeHyperlink(cellAddress); }
+                                if (isClearAll) { this.parent.notify(cellValidation, { range: cellAddress, isRemoveValidation: true }); }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (isHyperlinkClear) { this.parent.removeHyperlink(sheet.name + '!' + range); }
+                if (isClearAll) { this.parent.notify(cellValidation, { range: sheet.name + '!' + range, isRemoveValidation: true }); }
             }
             this.parent.notify(clear, { range: sheet.name + '!' + range, type: options.type,
-                isAction: args.isAction === true || args.isFromUpdateAction === false });
+                isAction: args.isAction === true || args.isFromUpdateAction === false, cancelledCells: cancelledCells });
             if (!isSuspended) {
                 this.parent.serviceLocator.getService<ICellRenderer>('cell').refreshRange(
                     getSwapRange(getRangeIndexes(range)), false, false, false, options.type === 'Clear Hyperlinks' ? true : false, isImported(this.parent), !isClearAll,

@@ -9,6 +9,7 @@
  */
 
 import { createElement, EventHandler } from '@syncfusion/ej2-base';
+import { isKeyDownHandled } from '../base/keyboard';
 import {
     DEFAULT_SLIDE_HEIGHT_PT,
     DEFAULT_SLIDE_WIDTH_PT
@@ -1064,6 +1065,9 @@ export class ThumbnailPanel {
      * @returns {void}
      */
     private onListKeyDown(e: KeyboardEvent): void {
+        if (isKeyDownHandled(e, this.host)) {
+            return;
+        }
         if (this.slideTotal === 0) {
             return;
         }
@@ -1347,6 +1351,9 @@ export class ThumbnailPanel {
      * @returns {void}
      */
     private onResizeKeyDown(e: KeyboardEvent): void {
+        if (isKeyDownHandled(e, this.host)) {
+            return;
+        }
         const step: number = e.shiftKey ? 20 : 8;
         // In RTL the panel sits on the right, so the arrow directions swap.
         const shrinkKey: string = this.host.enableRtl ? 'ArrowRight' : 'ArrowLeft';

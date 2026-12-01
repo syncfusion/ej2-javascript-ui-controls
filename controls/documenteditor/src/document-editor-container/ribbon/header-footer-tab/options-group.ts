@@ -2,7 +2,8 @@ import { RibbonGroupBase } from '../ribbon-interfaces';
 import { DocumentEditorContainer } from '../../document-editor-container';
 import { Ribbon, RibbonGroupModel, RibbonItemModel, RibbonItemType } from '@syncfusion/ej2-ribbon';
 import { HeaderFooterType } from '../../../document-editor/base';
-import { HeaderFooterWidget, Selection } from '../../../document-editor/implementation';
+import { Selection } from '../../../document-editor/implementation';
+import { HeaderFooterWidget } from '@syncfusion/ej2-docx-renderer';
 
 // Constants for UI element IDs
 export const OPTIONS_GROUP_ID: string = '_options_group';

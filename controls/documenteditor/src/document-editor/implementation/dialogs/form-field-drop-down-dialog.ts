@@ -2,7 +2,8 @@ import { createElement, L10n, isNullOrUndefined, updateCSSText } from '@syncfusi
 import { CheckBox, Button } from '@syncfusion/ej2-buttons';
 import { DocumentEditor } from '../../document-editor';
 import { DocumentHelper } from '../viewer';
-import { FieldElementBox, ElementBox, DropDownFormField } from '../viewer/page';
+import { DropDownFormField, ElementBox, FieldElementBox } from '@syncfusion/ej2-docx-renderer';
+
 import { ListView } from '@syncfusion/ej2-lists';
 import { TextBox } from '@syncfusion/ej2-inputs';
 import { DialogUtility } from '@syncfusion/ej2-popups';
@@ -444,7 +445,6 @@ export class DropDownFormFieldDialog {
         }
     }
 
-
     /**
      * @private
      * @returns {void}
@@ -452,7 +452,6 @@ export class DropDownFormFieldDialog {
     public onCancelButtonClick = (): void => {
         this.documentHelper.dialog.hide();
     }
-
 
     /**
      * @private

@@ -87,11 +87,8 @@ export class FontGroup extends RibbonGroupBase implements IRibbonGroup {
                                 width: '65px',
                                 cssClass: 'e-de-prop-dropdown',
                                 showClearButton: false,
-                                change: (args: any) => {
-                                    // Ignore programmatic value updates (e.g. selection change on document open).
-                                    if (args && args.isInteracted) {
-                                        this.changeFontSize();
-                                    }
+                                change: () => {
+                                    this.changeFontSize();
                                 }
                             },
                             id: id + FONT_SIZE_ID,
@@ -289,7 +286,7 @@ export class FontGroup extends RibbonGroupBase implements IRibbonGroup {
     public updateSelection(): void {
 
         // Get the selection character format
-        if (!this.documentEditor.selection) { return; }
+        if (!this.documentEditor.selection || this.documentEditor.editor.restrictLayout) { return; }
 
         const characterFormat: SelectionCharacterFormat = this.documentEditor.selection.characterFormat;
         const id: string = this.ribbonId;

@@ -109,7 +109,7 @@ export interface WorkbookModel extends ComponentModel{
     allowOpen?: boolean;
 
     /**
-     * It allows you to save Spreadsheet with all data as Excel file (.xlsx, .xls, and .csv).
+     * It allows you to save Spreadsheet with all data as Excel file (.xlsx, .xls, .xlsb, and .csv).
      *
      * @default true
      */

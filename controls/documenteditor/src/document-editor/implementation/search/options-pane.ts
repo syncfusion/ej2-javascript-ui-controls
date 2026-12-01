@@ -1,10 +1,11 @@
-import { LayoutViewer, DocumentHelper, TableOfContentsSettings, ParagraphWidget, HistoryInfo } from '../index';
+import { DocumentHelper, TableOfContentsSettings, HistoryInfo, HelperMethods, LayoutViewer } from '../index';
 import { TextSearchResults } from './text-search-results';
 import { TextSearchResult } from './text-search-result';
 import { createElement, isNullOrUndefined, L10n, classList, initializeCSPTemplate, updateCSSText } from '@syncfusion/ej2-base';
-import { FindOption } from '../../base/types';
+import { FindOption, ParagraphWidget } from '@syncfusion/ej2-docx-renderer';
+
 import { TextPosition } from '../selection/selection-helper';
-import { HelperMethods } from '../editor/editor-helper';
+
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { Tab, SelectEventArgs, TabItemModel, TreeView, NodeClickEventArgs } from '@syncfusion/ej2-navigations';
 
@@ -806,7 +807,7 @@ export class OptionsPane {
      */
     private onEnableDisableReplaceButton = (): void => {
         const hasSearchTerm: boolean = this.searchInput.value.length !== 0;
-        let allowReplacement: boolean = !this.documentHelper.owner.isReadOnlyMode || this.documentHelper.protectionType === "RevisionsOnly";
+        let allowReplacement: boolean = !this.documentHelper.owner.isReadOnlyMode || this.documentHelper.owner.docxRenderer.protectionType === "RevisionsOnly";
         // Check if current result is in editable region
         let isCurrentResultEditable: boolean = true;
         if (hasSearchTerm && allowReplacement && !isNullOrUndefined(this.results) && !isNullOrUndefined(this.results.currentSearchResult)) {
@@ -1029,7 +1030,7 @@ export class OptionsPane {
             let results: TextSearchResults = this.documentHelper.owner.searchModule.textSearch.findAll(pattern, this.findOption, index);
             let replace: string = isNullOrUndefined(replaceText) ? '' : replaceText;
             const actualCount: number = this.documentHelper.owner.searchModule.replaceAll(replace, results);
-            this.documentHelper.layout.isReplacingAll = false;
+            this.documentHelper.owner.docxRenderer.layout.isReplacingAll = false;
             this.matchDiv.style.display = 'block';
             this.matchDiv.innerHTML = this.localeValue.getConstant('All Done') + '!';
             this.occurrenceDiv.style.display = 'block';
@@ -1343,7 +1344,7 @@ export class OptionsPane {
                     this.documentHelper.optionsPaneContainer.insertBefore(this.documentHelper.owner.optionsPaneModule.optionsPane, this.documentHelper.viewerContainer);
                 }
                 this.optionsPane.style.display = 'block';
-                if((this.documentHelper.owner.isReadOnlyMode && this.documentHelper.protectionType === 'FormFieldsOnly') || this.documentHelper.owner.isReadOnly){
+                if((this.documentHelper.owner.isReadOnlyMode && this.documentHelper.owner.docxRenderer.protectionType === 'FormFieldsOnly') || this.documentHelper.owner.isReadOnly){
                     this.tabInstance.hideTab(2);
                 }
                 else {

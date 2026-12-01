@@ -1,7 +1,6 @@
 import { ListDialog } from './list-dialog';
-import { WList } from '../list/list';
-import { WListLevel } from '../list/list-level';
-import { FollowCharacterType, ListLevelPattern } from '../../base/index';
+import { WList, WListLevel, ListLevelPattern } from '@syncfusion/ej2-docx-renderer';
+import { FollowCharacterType } from '../../base/index';
 /**
  * List view model implementation
  *

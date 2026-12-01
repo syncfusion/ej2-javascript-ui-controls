@@ -1,5 +1,7 @@
 import { L10n, createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { ContentControl, DocumentHelper } from '../viewer';
+import { DocumentHelper } from '../viewer';
+import { ContentControl } from '@syncfusion/ej2-docx-renderer';
+
 import { Calendar, ChangedEventArgs } from '@syncfusion/ej2-calendars';
 
 /**

@@ -9,7 +9,7 @@ import { PdfAnnotationCollection } from './../annotations/annotation-collection'
 import { PdfButtonFieldItem, PdfRadioButtonListItem, PdfStateItem, PdfWidgetAnnotation } from './../annotations/annotation';
 import { PdfDocument } from '../pdf-document';
 import { _PdfCatalog } from '../pdf-catalog';
-import { PdfFont } from './../fonts/pdf-standard-font';
+import { PdfFont, PdfTrueTypeFont } from './../fonts/pdf-standard-font';
 import { initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { PdfSignatureValidationOptions, PdfSignatureValidationResult } from './../pdf-document-helper';
 /**
@@ -705,6 +705,9 @@ export class PdfForm {
             this._dictionary.update('Fields', this._fields);
             this._parsedFields.set(this._fields.length - 1, field);
             field._form = this;
+            if (this._complexScript && field._font instanceof PdfTrueTypeFont) {
+                field._initializeFont(field._font);
+            }
             if (field instanceof PdfBarcodeField) {
                 field._onAddedToForm();
             }

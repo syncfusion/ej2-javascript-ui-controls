@@ -155,7 +155,7 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
     public allowOpen: boolean;
 
     /**
-     * It allows you to save Spreadsheet with all data as Excel file (.xlsx, .xls, and .csv).
+     * It allows you to save Spreadsheet with all data as Excel file (.xlsx, .xls, .xlsb, and .csv).
      *
      * @default true
      */

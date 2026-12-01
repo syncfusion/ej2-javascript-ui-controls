@@ -1489,13 +1489,30 @@ export function groupCaptionRowLeftRightPos(tr: Element, gObj: IGrid): void {
     const frozenCount: number = gObj.getVisibleFrozenLeftCount();
     for (let j: number = 0; j < tr.childNodes.length; j++) {
         const td: HTMLElement = tr.childNodes[parseInt(j.toString(), 10)] as HTMLElement;
-        if (frozenCount === idx) {
+        if (td.classList.contains('e-summarycell')) {
+            // A caption summary cell covers one column (colspan 1) and must stay sticky only when that
+            // column is left-frozen. Other summary cells scroll with their own columns.
+            const column: Column = gObj.getColumnByUid(td.getAttribute('data-mappinguid'));
+            const isLeftFrozen: boolean = !isNullOrUndefined(column) && (column.freeze === 'Left' || column.isFrozen);
+            if (!isLeftFrozen) {
+                break;
+            }
+            idx += parseInt(td.getAttribute('colspan'), 10) || 1;
+        } else if (td.classList.contains('e-groupcaption')) {
+            // The aggregate of the first visible column is written into the caption cell, not a summary cell.
+            // Stop before the caption once the frozen columns are covered so a non-frozen caption does not stick.
+            const captionColspan: number = parseInt(td.getAttribute('colspan'), 10) || 1;
+            if (frozenCount === idx || captionColspan > frozenCount - idx) {
+                break;
+            }
+            idx += captionColspan;
+        } else if (frozenCount === idx) {
             break;
         }
-        if (td.classList.contains('e-groupcaption') || td.classList.contains('e-summarycell')) {
-            idx += parseInt(td.getAttribute('colspan'), 10);
-        }
         td.classList.add('e-leftfreeze');
+        if (td.classList.contains('e-summarycell')) {
+            td.classList.remove('e-freezeleftborder');
+        }
         if (td.classList.contains('e-groupcaption') && parseInt(td.getAttribute('colspan'), 10) === 1) {
             td.classList.add('e-freezeleftborder');
         }

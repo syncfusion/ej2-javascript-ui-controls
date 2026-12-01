@@ -1,4 +1,8 @@
-import { CommentAction, HyperlinkType, ServerActionType, RevisionType, RevisionActionType, ContentControlType, PasteType } from './types';
+import {
+    CommentAction, ContentControlType, HyperlinkType, PasteType, RevisionActionType, RevisionType,
+    ServerActionType
+} from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentEditor } from '../document-editor';
 import { DocumentEditorContainer } from '../../document-editor-container';
 import { Operation, Revision } from '../implementation';
@@ -94,7 +98,6 @@ export interface WebMcpToolExecuteEventArgs {
      */
     cancellationResponse?: string;
 }
-
 
 /**
  * Defines the structure of a WebMCP tool, including its name, description,
@@ -513,9 +516,6 @@ export interface TrackChangeEventArgs {
      */
     isTrackChangesEnabled: boolean
 }
-
-
-
 
 /**
  * This event arguments provides the necessary information about onBeforePane switch.

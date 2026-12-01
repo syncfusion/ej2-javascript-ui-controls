@@ -27,22 +27,24 @@ export interface FileMenuActions {
  * @returns {MenuItemModel[]} Menu items (Open, Export, Print)
  */
 export function buildFileMenuItems(host: RibbonHost): MenuItemModel[] {
-    const printDisabled: boolean = host.enablePrint === false || host.hasPrintModule === false;
-    return [
-        { id: RibbonItemId.OpenDevice, text: localize(host.locale, 'Open'), iconCss: 'e-icons e-folder-open' },
-        {
+    const items: MenuItemModel[] = [
+        { id: RibbonItemId.OpenDevice, text: localize(host.locale, 'Open'), iconCss: 'e-icons e-folder-open' }
+    ];
+    if (host.enableDownload === true) {
+        items.push({
             id: RibbonItemId.Download,
             text: localize(host.locale, 'Export'),
-            iconCss: 'e-icons e-export',
-            disabled: host.enableDownload === false
-        } as MenuItemModel,
-        {
+            iconCss: 'e-icons e-export'
+        });
+    }
+    if (host.enablePrint === true && host.hasPrintModule === true) {
+        items.push({
             id: RibbonItemId.PrintAll,
             text: localize(host.locale, 'Print'),
-            iconCss: 'e-icons e-print',
-            disabled: printDisabled
-        } as MenuItemModel
-    ];
+            iconCss: 'e-icons e-print'
+        });
+    }
+    return items;
 }
 
 /**
@@ -67,12 +69,12 @@ export function buildFileMenu(
                 actions.openDevice();
                 break;
             case RibbonItemId.Download:
-                if (host.enableDownload !== false) {
+                if (host.enableDownload === true) {
                     host.download();
                 }
                 break;
             case RibbonItemId.PrintAll:
-                if (host.enablePrint !== false && host.hasPrintModule !== false) {
+                if (host.enablePrint === true && host.hasPrintModule === true) {
                     host.print();
                 }
                 break;

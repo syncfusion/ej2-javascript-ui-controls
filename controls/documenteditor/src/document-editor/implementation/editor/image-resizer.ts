@@ -1,17 +1,15 @@
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { LayoutViewer, WebLayoutViewer } from '../index';
-import { Dictionary } from '../../base/dictionary';
+import {
+    CONTROL_CHARACTERS, Dictionary, GroupShapeElementBox, IWidget, ImageElementBox, ImagePointInfo,
+    LineWidget, Page, ParagraphWidget, Point, ShapeElementBox, TableCellWidget, TableRowWidget
+} from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentEditor } from '../../document-editor';
 import { ImageSizeInfo } from '../selection/selection-helper';
-import {
-    IWidget, ImageElementBox, LineWidget, Page, ParagraphWidget, TableCellWidget, TableRowWidget,
-    ShapeElementBox,
-    GroupShapeElementBox
-} from '../viewer/page';
-import { Point, ImagePointInfo, HelperMethods } from './editor-helper';
+
 import { BaseHistoryInfo } from '../editor-history/base-history-info';
-import { DocumentHelper } from '../viewer';
-import { CONTROL_CHARACTERS } from '../../base/types';
+import { DocumentHelper, LayoutViewer, WebLayoutViewer } from '../index';
+import { HelperMethods } from './editor-helper';
 
 /**
  * Image resizer implementation.
@@ -192,7 +190,7 @@ export class ImageResizer {
         this.selectedImageWidget = new Dictionary<IWidget, SelectedImageInfo>();
         this.documentHelper = documentHelper;
         this.imageResizerPoints = new ImageResizingPoints();
-        if (isNullOrUndefined(this.imageResizerDiv) && this.viewer && this.documentHelper.pageContainer) {
+        if (isNullOrUndefined(this.imageResizerDiv) && this.viewer && this.owner.docxRenderer.pageContainer) {
             this.initializeImageResizer();
         }
     }
@@ -200,7 +198,6 @@ export class ImageResizer {
     private get viewer(): LayoutViewer {
         return this.owner.viewer;
     }
-
 
     private getModuleName(): string {
         return 'ImageResizer';
@@ -240,7 +237,7 @@ export class ImageResizer {
         this.imageResizerDivElement = document.createElement('div');
         this.imageResizerDivElement.style.zIndex = '1';
         this.imageResizerDivElement.style.display = 'none';
-        this.documentHelper.pageContainer.appendChild(this.imageResizerDivElement);
+        this.owner.docxRenderer.pageContainer.appendChild(this.imageResizerDivElement);
     }
     /**
      * Position an image resizer
@@ -332,11 +329,11 @@ export class ImageResizer {
 
         this.imageResizerDivElement.style.width = parseInt(this.imageResizerDivElement.style.width.replace('px', ''), 10) * this.documentHelper.zoomFactor + 'px';
         this.imageResizerDivElement.style.height = parseInt(this.imageResizerDivElement.style.height.replace('px', ''), 10) * this.documentHelper.zoomFactor + 'px';
-        height = this.documentHelper.render.getScaledValue(elementBox.height);
-        width = this.documentHelper.render.getScaledValue(elementBox.width);
+        height = this.owner.docxRenderer.render.getScaledValue(elementBox.height);
+        width = this.owner.docxRenderer.render.getScaledValue(elementBox.width);
         if (elementBox instanceof ImageElementBox || elementBox instanceof GroupShapeElementBox) {
-            left = this.documentHelper.render.getScaledValue(left);
-            top = this.documentHelper.render.getScaledValue(top);
+            left = this.owner.docxRenderer.render.getScaledValue(left);
+            top = this.owner.docxRenderer.render.getScaledValue(top);
         } else {
             left = elementBox.x * this.documentHelper.zoomFactor;
             top = elementBox.y * this.documentHelper.zoomFactor;
@@ -766,7 +763,7 @@ export class ImageResizer {
                     let rowWidget: TableRowWidget = cellWidget.containerWidget as TableRowWidget;
                     let imageHeight: number = HelperMethods.convertPointToPixel(image.height);
                     let widgetHeight: number = rowWidget.height - imageHeight;
-                    if (prevY > 0 && rowWidget.y + widgetHeight + imageHeight + prevY > this.viewer.clientArea.bottom) {
+                    if (prevY > 0 && rowWidget.y + widgetHeight + imageHeight + prevY > this.owner.docxRenderer.viewer.clientArea.bottom) {
                         this.isImageMoveToNextPage = true;
                     }
                 }
@@ -790,7 +787,7 @@ export class ImageResizer {
                 this.currentImageElementBox.width = width;
                 this.currentImageElementBox.height = height;
                 if (this.currentImageElementBox instanceof GroupShapeElementBox) {
-                    this.owner.documentHelper.layout.layoutGroupShape(this.currentImageElementBox);
+                    this.owner.documentHelper.docxRenderer.layout.layoutGroupShape(this.currentImageElementBox);
                 }
                 let owner: ParagraphWidget = this.currentImageElementBox.line.paragraph as ParagraphWidget;
                 if (!isNullOrUndefined(owner) && owner.isInHeaderFooter) {
@@ -838,7 +835,7 @@ export class ImageResizer {
             return this.viewer.findFocusedPage(cursorPoint, true);
         }
         
-        let pageIndex: number = this.documentHelper.pages.indexOf(page);
+        let pageIndex: number = this.documentHelper.docxRenderer.pages.indexOf(page);
         let pageTop: number = (page.boundingRectangle.y - this.viewer.pageGap * (pageIndex + 1)) * 
                               this.documentHelper.zoomFactor + this.viewer.pageGap * (pageIndex + 1);
         let pageLeft: number = page.boundingRectangle.x;
@@ -940,8 +937,8 @@ export class ImageResizer {
      * @returns {ImagePointInfo} - Returns image point
      */
     public getImagePoint(touchPoint: Point): ImagePointInfo {
-        let x: number = this.documentHelper.render.getScaledValue(touchPoint.x, 1);
-        let y: number = this.documentHelper.render.getScaledValue(touchPoint.y, 2);
+        let x: number = this.owner.docxRenderer.render.getScaledValue(touchPoint.x, 1);
+        let y: number = this.owner.docxRenderer.render.getScaledValue(touchPoint.y, 2);
         touchPoint = new Point(x, y);
         let imageResizingPoints: ImageResizingPoints = this.imageResizerPoints;
         let resizePosition: string = '';
@@ -1027,8 +1024,8 @@ export class ImageResizer {
      * @returns {ImagePointInfo} - Returns image point info.
      */
     public getImagePointOnTouch(touchPoints: Point): ImagePointInfo {
-        let x: number = this.documentHelper.render.getScaledValue(touchPoints.x, 1);
-        let y: number = this.documentHelper.render.getScaledValue(touchPoints.y, 2);
+        let x: number = this.owner.docxRenderer.render.getScaledValue(touchPoints.x, 1);
+        let y: number = this.owner.docxRenderer.render.getScaledValue(touchPoints.y, 2);
         touchPoints = new Point(x, y);
         let imageResizingPointsOnTouch: ImageResizingPoints = this.imageResizerPoints;
         let resizePosition: string = '';
@@ -1114,7 +1111,7 @@ export class ImageResizer {
         this.currentImageElementBox.height = parseFloat(this.imageResizerDiv.style.height) / this.documentHelper.zoomFactor;
         this.owner.isShiftingEnabled = true;
         this.owner.editorModule.setOffsetValue(this.owner.selectionModule);
-        this.documentHelper.layout.layoutBodyWidgetCollection(this.currentImageElementBox.line.paragraph.index, this.currentImageElementBox.line.paragraph.containerWidget, this.currentImageElementBox.line.paragraph, false);
+        this.documentHelper.owner.docxRenderer.layout.layoutBodyWidgetCollection(this.currentImageElementBox.line.paragraph.index, this.currentImageElementBox.line.paragraph.containerWidget, this.currentImageElementBox.line.paragraph, false);
         this.updateHistoryForImageResizer();
         this.owner.editorModule.reLayout(this.owner.selectionModule, true);
         this.viewer.updateScrollBars();
@@ -1181,8 +1178,8 @@ export class ImageResizer {
                 leftValue = elementBox.x * this.documentHelper.zoomFactor;
                 topValue = elementBox.y * this.documentHelper.zoomFactor;
             }
-            let height: number = this.documentHelper.render.getScaledValue(elementBox.height, 2);
-            let width: number = this.documentHelper.render.getScaledValue(elementBox.width, 1);
+            let height: number = this.owner.docxRenderer.render.getScaledValue(elementBox.height, 2);
+            let width: number = this.owner.docxRenderer.render.getScaledValue(elementBox.width, 1);
             this.setImageResizerPosition(leftValue, topValue, width, height, this);
         }
     }

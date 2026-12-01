@@ -1,6 +1,7 @@
 /* eslint-disable */
 import { DocumentHelper } from './viewer';
-import { Page } from './viewer/page';
+import { Page } from '@syncfusion/ej2-docx-renderer';
+
 import { isNullOrUndefined, updateCSSText } from '@syncfusion/ej2-base';
 /**
  * Print class
@@ -33,8 +34,8 @@ export class Print {
      * @returns {void}
      */
     public printWindow(documentHelper: DocumentHelper, browserUserAgent: string, printWindow?: Window): void {
-        const height: number = this.getPageHeight(documentHelper.pages);
-        const width: number = this.getPageWidth(documentHelper.pages);
+        const height: number = this.getPageHeight(documentHelper.owner.docxRenderer.pages);
+        const width: number = this.getPageWidth(documentHelper.owner.docxRenderer.pages);
         let printElement: HTMLDivElement = document.createElement('div');
         printElement.style.width = '100%';
         printElement.style.height = '100%';
@@ -98,15 +99,18 @@ export class Print {
      */
     public exportAsImage(documentHelper: DocumentHelper, pageNumber: number, imageType: string): HTMLImageElement {
         let image: HTMLImageElement;
-        if (!isNullOrUndefined(pageNumber) && pageNumber <= documentHelper.pages.length && pageNumber >= 1) {
-            const printPage: Page = documentHelper.pages[(pageNumber - 1)];
+        if (!isNullOrUndefined(pageNumber) && pageNumber <= documentHelper.owner.docxRenderer.pages.length && pageNumber >= 1) {
+            const printPage: Page = documentHelper.owner.docxRenderer.pages[(pageNumber - 1)];
             const pgHeight: number = printPage.boundingRectangle.height;
             const pgWidth: number = printPage.boundingRectangle.width;
-            documentHelper.render.isPrinting = true;
-            documentHelper.render.renderWidgets(printPage, 0, 0, 0, 0);
+            documentHelper.owner.docxRenderer.render.isPrinting = true;
+            if (documentHelper.selection && !(isNullOrUndefined(documentHelper.owner.docxRenderer.render.pageCanvas) || isNullOrUndefined(printPage) || isNullOrUndefined(printPage.bodyWidgets))) {
+                documentHelper.selection.updateEditRegionByPage(printPage);
+            }
+            documentHelper.owner.docxRenderer.render.renderWidgets(printPage, 0, 0, 0, 0);
             //get the image data from the canvas
-            const imageData: string = documentHelper.render.pageCanvas.toDataURL(imageType, 1);
-            documentHelper.render.isPrinting = false;
+            const imageData: string =  documentHelper.owner.docxRenderer.render.pageCanvas.toDataURL(imageType, 1);
+             documentHelper.owner.docxRenderer.render.isPrinting = false;
             image = new Image();
             image.src = imageData;
             // tslint:disable-next-line:max-line-length
@@ -126,14 +130,17 @@ export class Print {
     public generatePrintContent(documentHelper: DocumentHelper, element: HTMLDivElement): void {
         // Rendering canvas to print
         element.innerHTML = '';
-        for (let i: number = 0; i < documentHelper.pages.length; i++) {
-            const page: Page = documentHelper.pages[i];
+        for (let i: number = 0; i < documentHelper.owner.docxRenderer.pages.length; i++) {
+            const page: Page = documentHelper.owner.docxRenderer.pages[i];
             const pageHeight: number = page.boundingRectangle.height;
             const pageWidth: number = page.boundingRectangle.width;
-            documentHelper.render.isPrinting = true;
-            documentHelper.render.renderWidgets(page, 0, 0, pageWidth, 0);
-            const canvasURL: string = documentHelper.render.pageCanvas.toDataURL();
-            documentHelper.render.isPrinting = false;
+             documentHelper.owner.docxRenderer.render.isPrinting = true;
+            if (documentHelper.selection && !(isNullOrUndefined(documentHelper.owner.docxRenderer.render.pageCanvas) || isNullOrUndefined(page) || isNullOrUndefined(page.bodyWidgets))) {
+                documentHelper.selection.updateEditRegionByPage(page);
+            }
+             documentHelper.owner.docxRenderer.render.renderWidgets(page, 0, 0, pageWidth, 0);
+            const canvasURL: string =  documentHelper.owner.docxRenderer.render.pageCanvas.toDataURL();
+             documentHelper.owner.docxRenderer.render.isPrinting = false;
             const div = document.createElement('div');
             const img = document.createElement('img');
             img.src = canvasURL;
@@ -141,7 +148,7 @@ export class Print {
             updateCSSText(img, cssText);
             div.appendChild(img);
             element.appendChild(div);
-            if (i !== documentHelper.pages.length - 1) {
+            if (i !== documentHelper.owner.docxRenderer.pages.length - 1) {
                 element.appendChild(document.createElement('br'));
             }
         }

@@ -1,12 +1,12 @@
 import { createElement, isNullOrUndefined, L10n } from '@syncfusion/ej2-base';
-import { HelperMethods, HyperlinkTextInfo } from '../editor/editor-helper';
-import { FieldElementBox } from '../viewer/page';
-import { WCharacterFormat } from '../index';
+import { FieldElementBox, WCharacterFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { CheckBox, ChangeEventArgs as CheckBoxChangeArgs } from '@syncfusion/ej2-buttons';
 import { DocumentHelper } from '../viewer';
 import { TextBox } from '@syncfusion/ej2-inputs';
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
+import { HelperMethods, HyperlinkTextInfo } from '../index';
 /**
  * The Hyperlink dialog is used to insert or edit hyperlink at selection.
  */
@@ -85,7 +85,6 @@ export class HyperlinkDialog {
         this.screenTipText1.appendChild(this.screenTipTextBox);
         this.container.appendChild(this.screenTipText1);
         //container.appendChild(this.screenTipTextBox);
-
 
         this.bookmarkDiv = createElement('div', { styles: 'display:none;' }) as HTMLDivElement;
         this.bookmarkText = createElement('div', { className: 'e-de-dlg-container' });

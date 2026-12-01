@@ -2,12 +2,13 @@ import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { createElement, L10n } from '@syncfusion/ej2-base';
 import { DropDownList, ChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { CheckBox, RadioButton } from '@syncfusion/ej2-buttons';
-import { SelectionSectionFormat } from '../index';
+import { HelperMethods, SelectionSectionFormat } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { WColumnFormat, WSectionFormat } from './../../implementation/format/index';
+import { WColumnFormat, WSectionFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { Tab, TabItemModel } from '@syncfusion/ej2-navigations';
 import { DocumentHelper } from '../viewer';
-import { HelperMethods } from '../editor/editor-helper';
+
 import { DialogUtility, OpenEventArgs } from '@syncfusion/ej2-popups';
 
 /**

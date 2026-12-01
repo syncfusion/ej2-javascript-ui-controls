@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## 35.2.15 (2026-12-01)
+
+### DocumentEditor
+
+#### Bug Fixes
+
+-`#I894122` - Resolved an issue where header content overlapped in Document Editor.
+-`#I893138` - Fixed an issue where entered text was not visible while editing content in the header.
+-`#I893072` - Resolved an issue where Document Editor inserted an additional page break and positioned the cursor incorrectly after deleting a page created using a page break.
+-`#I892641` - Fixed an issue where the table of contents structure changed after importing a document.
+-`#I892602` - Resolved an issue where text in the header could not be selected for copying.
+-`#I892595` - Fixed an issue where a table moved to the previous page and overlapped existing content when increasing row height by dragging the row boundary.
+-`#I892292` - Resolved an issue where text selection behaved incorrectly within header content.
+-`#I892239` - Fixed an issue where table row height was reduced when activating the row resize handle, resulting in an incorrect table layout.
+-`#I891513` - Resolved an issue where the Undo operation did not restore table pagination after a row was split across pages.
+-`#I891878` - Fixed an error that occurred when deleting a bookmark containing a table that spanned multiple pages.
+-`#I881912` - Implemented bundle size optimizations for injectable modules.
+-`#I876252` - Fixed an cut off right-side content issue during document rendering.
+-`#I888907` - Resolved an issue where Document Editor preserved paragraph layout differently from Microsoft Word for specific text line rendering scenarios.
+
 ## 35.2.14 (2026-11-26)
 
 ### DocumentEditor

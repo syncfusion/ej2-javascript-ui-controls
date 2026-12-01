@@ -32,7 +32,7 @@ import { SecurityLimits } from '../security/limits';
 import { asMutable, MutableOoxmlElement } from '../shapes/dom-utils';
 import { OoxmlAttribute, OoxmlElement, OoxmlText } from '../xml/dom';
 import { allocateNextMediaPartName, copyPictureBytes, detectPictureContentType, enforcePictureMediaInsertLimits,
-    extensionForPictureContentType, PictureDataInput } from './add-picture';
+    extensionForPictureContentType, PictureDataInput } from './media-data';
 import { PictureMediaAccess, PictureMediaWriteAccess } from './media-access';
 import { Picture } from './picture';
 import { findBlip, findPictureBlipFill, readPictureBlipIds, PictureBlipIds } from './read-picture';

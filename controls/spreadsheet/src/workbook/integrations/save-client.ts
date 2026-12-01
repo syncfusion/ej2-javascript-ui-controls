@@ -434,7 +434,7 @@ export class WorkbookSaveClient {
                             if (cellFormula) {
                                 const expressionString: string = cellFormula.startsWith('=')
                                     ? cellFormula.substring(1) : cellFormula;
-                                cellWrapper.formula = expressionString;
+                                cellWrapper.setFormula(expressionString, { clearCachedValue: false });
                             }
                             let cellStyleObj: CellStyle | undefined = cellModel.style ? this.updateStyles(cellModel.style) : undefined;
                             if (cellModel.wrap) {

@@ -1,13 +1,15 @@
 import { createElement, isNullOrUndefined, L10n, initializeCSPTemplate, updateCSSText } from '@syncfusion/ej2-base';
 import { DropDownList, ComboBox, SelectEventArgs, ChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { RadioButton, Button } from '@syncfusion/ej2-buttons';
-import { WStyle, WCharacterStyle, WParagraphStyle } from '../../implementation/format/style';
+import {
+    WAbstractList, WCharacterFormat, WCharacterStyle, WList, WParagraphFormat, WParagraphStyle, WStyle
+} from '@syncfusion/ej2-docx-renderer';
+
 import { internalStyleCollectionChange, StyleType, TextAlignment } from '../../base/index';
 import { BulletsAndNumberingDialog } from './index';
-import { WList } from '../list/list';
+
 import { Query } from '@syncfusion/ej2-data';
-import { WAbstractList } from '../list/abstract-list';
-import { WCharacterFormat, WParagraphFormat } from '../index';
+
 import { ColorPicker, ColorPickerEventArgs, TextBox } from '@syncfusion/ej2-inputs';
 import { DropDownButton, ItemModel, MenuEventArgs as DropDownButtonMenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { MenuEventArgs } from '@syncfusion/ej2-navigations';
@@ -229,7 +231,6 @@ export class StyleDialog {
         this.paragraphOptionsDiv = createElement('div', { styles: 'display:flex', className: 'e-style-paragraph' });
         this.optionsDiv.appendChild(this.paragraphOptionsDiv);
         this.createParagraphOptions(this.paragraphOptionsDiv);
-
 
         // let radioOptionsDiv: HTMLElement = createElement('div', { styles: 'display:flex' });
         // container.appendChild(radioOptionsDiv);
@@ -861,13 +862,13 @@ export class StyleDialog {
                         this.documentHelper.stylesMap.get(style.type).splice(i, 1);
                     }
                 }
-                this.documentHelper.addToStylesMap(style);
+                this.documentHelper.owner.docxRenderer.addToStylesMap(style);
                 let listId: number = this.style instanceof WParagraphStyle ? (this.style as WParagraphStyle).paragraphFormat.listFormat.listId : -1;
                 this.documentHelper.owner.setStyleData(name, listId);
 
                 this.documentHelper.owner.isShiftingEnabled = true;
                 this.documentHelper.owner.editorModule.isSkipOperationsBuild = this.documentHelper.owner.enableCollaborativeEditing;
-                this.documentHelper.layout.layoutWholeDocument();
+                this.documentHelper.owner.documentHelper.layoutWholeDocument();
                 this.documentHelper.owner.editorModule.isSkipOperationsBuild = false;
                 this.documentHelper.owner.isShiftingEnabled = false;
                 this.documentHelper.owner.notify(internalStyleCollectionChange, {});
@@ -894,7 +895,7 @@ export class StyleDialog {
                 tmpStyle.characterFormat=this.characterFormat;
                 tmpStyle.paragraphFormat=this.paragraphFormat;
                 this.documentHelper.styles.push(tmpStyle as any);
-                this.documentHelper.addToStylesMap(tmpStyle);
+                this.documentHelper.owner.docxRenderer.addToStylesMap(tmpStyle);
                 name = styleName;
                 this.documentHelper.owner.editorHistoryModule.initializeHistory('ModifyStyle');
                 if (this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo && this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo.action === 'ModifyStyle') {
@@ -925,11 +926,11 @@ export class StyleDialog {
     private updateList(): void {
         let listId: number = (this.style as WParagraphStyle).paragraphFormat.listFormat.listId;
         if (listId > -1) {
-            if (this.documentHelper.lists.filter((a: WList) => (a.listId === listId)).length === 0) {
-                this.documentHelper.lists.push((this.style as WParagraphStyle).paragraphFormat.listFormat.list);
+            if (this.documentHelper.owner.docxRenderer.lists.filter((a: WList) => (a.listId === listId)).length === 0) {
+                this.documentHelper.owner.docxRenderer.lists.push((this.style as WParagraphStyle).paragraphFormat.listFormat.list);
             } else {
-                this.documentHelper.lists = this.documentHelper.lists.filter((a: WList) => (a.listId !== listId));
-                this.documentHelper.lists.push((this.style as WParagraphStyle).paragraphFormat.listFormat.list);
+                this.documentHelper.owner.docxRenderer.lists = this.documentHelper.owner.docxRenderer.lists.filter((a: WList) => (a.listId !== listId));
+                this.documentHelper.owner.docxRenderer.lists.push((this.style as WParagraphStyle).paragraphFormat.listFormat.list);
             }
         }
         if (this.abstractList.abstractListId !== -1) {
@@ -1193,7 +1194,7 @@ export class StyleDialog {
 
         if (isNullOrUndefined(this.documentHelper.styles.findByName(styleName))) {
 
-            this.documentHelper.owner.editorModule.createStyle(this.documentHelper.preDefinedStyles.get(styleName));
+            this.documentHelper.owner.editorModule.createStyle(this.documentHelper.owner.docxRenderer.preDefinedStyles.get(styleName));
         }
         return this.documentHelper.styles.findByName(styleName) as WStyle;
     }

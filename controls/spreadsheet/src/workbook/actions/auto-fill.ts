@@ -137,6 +137,8 @@ export class WorkbookAutoFill {
             applyWrapToOuterCells = this.applyWrapToOuterCells(fillSheet);
         }
         const isRowHeightCheck: boolean = options.fillType !== 'FillWithoutFormatting' && activeSheet && isVFill && !modelUpdateOnly;
+        let formulaOffset: number;
+        let hiddenCnt: number;
         while (i <= len) {
             pRanges = this.updateFillValues(isVFill, dminr, dminc, dmaxr, dmaxc, fminr, fminc, fmaxr, fmaxc, i);
             patrnRange = pRanges.patternRange;
@@ -242,11 +244,16 @@ export class WorkbookAutoFill {
                     val = '=';
                     k = 0;
                     tlen = patrn['val'].length;
+                    formulaOffset = patrn['i'];
+                    if (isVFill) {
+                        hiddenCnt = this.getFilterHiddenCount(fillSheet, fillRange, cellIdx.rowIndex, isReverseFill);
+                        formulaOffset += isReverseFill ? -hiddenCnt : hiddenCnt;
+                    }
                     while (k < tlen) {
                         temp = patrn['val'][k as number];
                         if (typeof temp === 'object') {
                             hasRef = true;
-                            tot = this.round(temp['a'] + (temp['b'] * patrn['i']), 5);
+                            tot = this.round(temp['a'] + (temp['b'] * formulaOffset), 5);
                             if (tot < 1) {
                                 val += '#REF!';
                                 if (isRefFormula) {
@@ -1042,6 +1049,16 @@ export class WorkbookAutoFill {
             i++;
         }
         return arr;
+    }
+
+    private getFilterHiddenCount(sheet: SheetModel, fillRange: number[], rowIdx: number, isReverseFill: boolean): number {
+        let count: number = 0;
+        let i: number = isReverseFill ? rowIdx + 1 : fillRange[0];
+        const end: number = isReverseFill ? fillRange[2] : rowIdx - 1;
+        for (; i <= end; i++) {
+            if (isFilterHidden(sheet, i)) { count++; }
+        }
+        return count;
     }
 
     private getFillType(args: {

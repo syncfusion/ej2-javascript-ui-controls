@@ -124,7 +124,7 @@ export class TrackingGroup extends RibbonGroupBase {
     public updateSelection(): void {
         const isTrackingEnabled: boolean = this.container.enableTrackChanges &&
             this.documentEditor.revisions.length > 0
-            && (!this.container.restrictEditing && !this.documentEditor.documentHelper.isDocumentProtected);
+            && (!this.container.restrictEditing && !this.documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected);
         const ribbon: Ribbon = this.container.ribbon.ribbon;
 
         // Update track changes button state

@@ -2,9 +2,10 @@ import { L10n, createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { DocumentHelper } from '../viewer';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { NumericTextBox, ChangeEventArgs as NumericChangeEventArgs, ChangedEventArgs } from '@syncfusion/ej2-inputs';
-import { SelectionSectionFormat, WSectionFormat, WColumnFormat, HelperMethods, ParagraphInfo } from '../index';
-import { SectionBreakType } from '../../base/types';
+import { ParagraphInfo, SectionBreakType, WColumnFormat, WSectionFormat } from '@syncfusion/ej2-docx-renderer';
 
+import { SelectionSectionFormat } from '../selection';
+import { HelperMethods } from '../index';
 
 /**
  * @private
@@ -381,7 +382,6 @@ export class ColumnsDialog {
         });
         this.equalCheckbox.appendTo(this.equalCheck);
 
-
         this.lineCheckbox.appendTo(this.lineCheck);
         this.nuberOfColumnsContainer.appendChild(this.subcontainer1);
 
@@ -428,7 +428,6 @@ export class ColumnsDialog {
         this.equalCheckbox.checked = true;
         this.equalCheckbox.disabled = true;
         this.lineCheckbox.disabled = true;
-
 
     }
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1276,6 +1275,4 @@ export class ColumnsDialog {
 
     }
 }
-
-
 

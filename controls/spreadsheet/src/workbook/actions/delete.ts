@@ -274,8 +274,15 @@ export class WorkbookDelete {
             this.deletenotes(args, eventArgs);
         }
         eventArgs.definedNames = insertArgs.definedNames;
+        eventArgs.formulaChanges = insertArgs.formulaChanges;
         eventArgs.isAction = args.isAction;
         eventArgs.deletedModel = deletedModel;
+        if (args.deletedPredicates && args.deletedPredicates.length) {
+            eventArgs.deletedPredicates = args.deletedPredicates;
+        }
+        if (args.deletedFilterRange) {
+            eventArgs.deletedFilterRange = args.deletedFilterRange;
+        }
         delete eventArgs.cancel;
         if (args.modelType !== 'Sheet' && this.parent.chartColl && this.parent.chartColl.length) {
             this.parent.notify(refreshChart, { range: getRangeIndexes(args.model.selectedRange) });

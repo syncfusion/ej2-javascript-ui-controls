@@ -1,21 +1,22 @@
 import { DocumentEditor } from '../../document-editor';
 import {
-    EditRangeStartElementBox, EditRangeEndElementBox, BlockWidget, BodyWidget, TableWidget,
-    TableRowWidget, ParagraphWidget, Widget, LineWidget, ElementBox, CommentElementBox, Page, TableCellWidget
-} from '../viewer/page';
-import { TextPosition } from '../selection/selection-helper';
+    BlockWidget, BodyWidget, CommentElementBox, Dictionary, EditRangeEndElementBox,
+    EditRangeStartElementBox, ElementBox, ElementInfo, LineWidget, Page, ParagraphInfo, ParagraphWidget,
+    TableCellWidget, TableRowWidget, TableWidget, WCharacterFormat, WRowFormat, WSectionFormat, Widget
+} from '@syncfusion/ej2-docx-renderer';
+
+import { PositionInfo, TextPosition } from '../selection/selection-helper';
 import { Selection } from '../selection/index';
 import { isNullOrUndefined, L10n, initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { WSectionFormat } from '../format/section-format';
-import { XmlHttpRequestHandler, actionCompleteEvent } from '../../base/index';
-import { ElementInfo, PositionInfo, ParagraphInfo, LockSelectionInfo, CollaborativeEditingEventArgs } from './editor-helper';
+
+import { actionCompleteEvent, XmlHttpRequestHandler } from '../../base/index';
+
 import { HistoryInfo, BaseHistoryInfo } from '../editor-history/index';
 import { DialogUtility, OpenEventArgs, showSpinner, hideSpinner } from '@syncfusion/ej2-popups';
 import { DocumentHelper } from '../viewer';
 import { CollaborativeEditingSettingsModel } from '../../document-editor-model';
-import { Dictionary } from '../../base';
 import { Revision } from '../track-changes/index';
-import { WCharacterFormat, WRowFormat } from '../format/index';
+import { CollaborativeEditingEventArgs, LockSelectionInfo } from './editor-helper';
 
 /**
  * Represents the collaborative editing module
@@ -117,15 +118,15 @@ export class CollaborativeEditing {
                 end = this.owner.selectionModule.start;
             }
             if (start.paragraph.isInsideTable) {
-                const table: TableWidget = this.owner.documentHelper.layout.getParentTable(start.paragraph);
-                const firstPara: ParagraphWidget = this.owner.documentHelper.getFirstParagraphBlock(table);
+                const table: TableWidget = this.owner.documentHelper.docxRenderer.layout.getParentTable(start.paragraph);
+                const firstPara: ParagraphWidget = this.owner.docxRenderer.getFirstParagraphBlock(table);
                 start.setPosition(firstPara.childWidgets[0] as LineWidget, true);
             } else {
                 start.paragraphStartInternal(this.owner.selectionModule, false);
             }
             if (end.paragraph.isInsideTable) {
-                const table: TableWidget = this.owner.documentHelper.layout.getParentTable(end.paragraph);
-                const lastPara: ParagraphWidget = this.owner.documentHelper.getLastParagraphBlock(table);
+                const table: TableWidget = this.owner.documentHelper.docxRenderer.layout.getParentTable(end.paragraph);
+                const lastPara: ParagraphWidget = this.owner.docxRenderer.getLastParagraphBlock(table);
                 const offset: number = (lastPara.lastChild as LineWidget).getEndOffset();
                 end.setPositionParagraph((lastPara.lastChild as LineWidget), offset);
             } else {
@@ -378,9 +379,14 @@ export class CollaborativeEditing {
         if (!isNullOrUndefined(endElements)) {
             this.insertElementsInternal(end, endElements);
         }
-        this.documentHelper.layout.reLayoutParagraph(startElements[0].paragraph, 0, 0);
+        const isEmptySelection: boolean = this.documentHelper.owner.editorHistoryModule &&
+        this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo
+            ? this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;
+        this.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(
+            startElements[0].paragraph, 0, 0, undefined, undefined, isEmptySelection);
         if (!isSamePara) {
-            this.documentHelper.layout.reLayoutParagraph(endElements[0].paragraph, 0, 0);
+            this.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(
+                endElements[0].paragraph, 0, 0, undefined, undefined, isEmptySelection);
         }
     }
 
@@ -429,8 +435,6 @@ export class CollaborativeEditing {
     }
 
     //#region Save content
-
-
 
     private setEditableRegion(): void {
         if (this.documentHelper.editRanges.containsKey(this.owner.currentUser)) {
@@ -494,7 +498,7 @@ export class CollaborativeEditing {
             }
             let sections: BodyWidget[] = [];
             while (lastBlock !== firstBlock) {
-                let currentBlock: BlockWidget = lastBlock.combineWidget(this.owner.viewer) as BlockWidget;
+                let currentBlock: BlockWidget = lastBlock.combineWidget(this.owner.docxRenderer.viewer) as BlockWidget;
                 lastBlock = currentBlock.previousRenderedWidget as BlockWidget;
                 if (lastBlock.bodyWidget.index !== currentBlock.bodyWidget.index) {
                     sections.push(currentBlock.bodyWidget);
@@ -523,7 +527,7 @@ export class CollaborativeEditing {
                     }
                     if (sections.length < blocks.length) {
                         for (let m: number = 1; m < blocks.length - 1; m++) {
-                            let page: Page = new Page(this.owner.documentHelper);
+                            let page: Page = new Page(this.owner.docxRenderer);
                             let bodyWidget: BodyWidget = new BodyWidget();
                             page.bodyWidgets.push(bodyWidget);
                             bodyWidget.page = page;
@@ -532,7 +536,7 @@ export class CollaborativeEditing {
                             bodyWidget.sectionFormat = new WSectionFormat(bodyWidget);
                             bodyWidget.sectionFormat.copyFormat(blocks[m].sectionFormat);
                             let pageIndex: number = sections[m - 1].page.index;
-                            this.documentHelper.insertPage(pageIndex, page);
+                            this.documentHelper.owner.docxRenderer.insertPage(pageIndex, page);
                             //Todo: update section index
                             this.owner.editorModule.updateSectionIndex(sections[m - 1].sectionFormat, sections[m - 1], true);
                             if (sections.length === blocks.length) {
@@ -562,7 +566,7 @@ export class CollaborativeEditing {
                         //Todo: update block index properly
                         this.updateNextBlocksIndex(lastBlock, true);
                     }
-                    this.documentHelper.layout.layoutBodyWidgetCollection(block[0].index, containerWidget, undefined, false);
+                    this.documentHelper.owner.docxRenderer.layout.layoutBodyWidgetCollection(block[0].index, containerWidget, undefined, false);
                 }
 
                 for (let k: number = 0; k < comments.length; k++) {
@@ -594,7 +598,7 @@ export class CollaborativeEditing {
                 this.tranformHistoryPosition();
                 this.selection.updateEditRangeCollection();
                 this.updateLockRegion(user);
-                this.documentHelper.removeEmptyPages();
+                this.owner.docxRenderer.removeEmptyPages();
                 this.owner.viewer.updateScrollBars();
                 this.owner.editorModule.isRemoveRevision = false;
             }
@@ -708,12 +712,11 @@ export class CollaborativeEditing {
         return index.join(';');
     }
 
-
     private getParentBlock(block: BlockWidget): BlockWidget {
         if (block.isInsideTable) {
-            block = this.owner.documentHelper.layout.getParentTable(block);
+            block = this.owner.documentHelper.docxRenderer.layout.getParentTable(block);
         }
-        return block.combineWidget(this.owner.viewer) as BlockWidget;
+        return block.combineWidget(this.owner.docxRenderer.viewer) as BlockWidget;
     }
 
     //#endregion
@@ -758,11 +761,11 @@ export class CollaborativeEditing {
     }
 
     private removeComment(block: ParagraphWidget): void {
-        if (this.documentHelper.comments.length > 0) {
-            for (let i: number = 0; i < this.documentHelper.comments.length; i++) {
-                let comment: CommentElementBox = this.documentHelper.comments[i];
+        if (this.documentHelper.owner.docxRenderer.comments.length > 0) {
+            for (let i: number = 0; i < this.documentHelper.owner.docxRenderer.comments.length; i++) {
+                let comment: CommentElementBox = this.documentHelper.owner.docxRenderer.comments[i];
                 if (comment.commentStart.line.paragraph === block) {
-                    this.documentHelper.comments.splice(i, 1);
+                    this.documentHelper.owner.docxRenderer.comments.splice(i, 1);
                     this.owner.commentReviewPane.deleteComment(comment);
                     i--;
                 }
@@ -780,9 +783,9 @@ export class CollaborativeEditing {
         let nextIndex: number = block.containerWidget.childWidgets.indexOf(block) + 1;
         if (block.containerWidget instanceof BodyWidget) {
             let sectionIndex: number = (block.containerWidget as BodyWidget).index;
-            let pageIndex: number = this.documentHelper.pages.indexOf(block.containerWidget.page);
-            for (let j: number = pageIndex; j < this.documentHelper.pages.length; j++) {
-                let page: Page = this.documentHelper.pages[j];
+            let pageIndex: number = this.documentHelper.docxRenderer.pages.indexOf(block.containerWidget.page);
+            for (let j: number = pageIndex; j < this.documentHelper.docxRenderer.pages.length; j++) {
+                let page: Page = this.documentHelper.docxRenderer.pages[j];
                 if (page.bodyWidgets[0].index === sectionIndex) {
                     for (let k: number = nextIndex; k < page.bodyWidgets[0].childWidgets.length; k++) {
                         let childWidget: BlockWidget = page.bodyWidgets[0].childWidgets[k] as BlockWidget;
@@ -819,10 +822,10 @@ export class CollaborativeEditing {
 
     private updateLockInfo(startBlock: BlockWidget, endBlock: BlockWidget, user: string, locked: boolean): void {
         if (startBlock.isInsideTable) {
-            startBlock = this.documentHelper.layout.getParentTable(startBlock);
+            startBlock = this.documentHelper.owner.docxRenderer.layout.getParentTable(startBlock);
         }
         if (endBlock.isInsideTable) {
-            endBlock = this.documentHelper.layout.getParentTable(endBlock);
+            endBlock = this.documentHelper.owner.docxRenderer.layout.getParentTable(endBlock);
         }
         do {
             if (locked) {

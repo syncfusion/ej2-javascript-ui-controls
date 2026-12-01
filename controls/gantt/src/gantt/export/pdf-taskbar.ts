@@ -256,7 +256,7 @@ export class PdfGanttTaskbarCollection {
            this.parent.pdfExportModule.gantt.eventMarker.renderHeight = this.parent.pdfExportModule.gantt.layouter.pageHeightCollection[this.parent.pdfExportModule.gantt.currentPage].totalHeight;
             if (this.parent.pdfExportModule.gantt.enableHeader) {
                 this.parent.pdfExportModule.gantt.chartHeader.drawPageTimeline(page, startPoint, detail ,this.parent.pdfExportModule.gantt.currentPage);
-                startPoint.y = this.parent.pdfExportModule.gantt.layouter.headerHeight;
+                startPoint.y = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
             }
             isNextPage = true;
         }

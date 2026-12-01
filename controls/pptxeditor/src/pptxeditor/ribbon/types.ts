@@ -269,9 +269,9 @@ export interface RibbonHost {
      */
     hasSlideShowModule?: boolean;
     /**
-     * Whether the injectable Print module is attached.
-     * Optional; assumed `true` when absent (non-editor hosts). When `false`,
-     * File → Print controls are disabled because the workflow is inert.
+     * Whether the injectable Print module is available.
+     * File → Print is included only when this and `enablePrint` are `true`.
+     * When `false` or absent, the Print command is omitted.
      */
     hasPrintModule?: boolean;
 }

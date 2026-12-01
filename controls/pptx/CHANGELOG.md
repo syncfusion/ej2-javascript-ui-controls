@@ -2,7 +2,19 @@
 
 ## [Unreleased]
 
-## 35.2.13 (2026-11-24)
+## 35.2.15 (2026-12-01)
+
+### PowerPoint
+
+#### Features
+
+- Added support for importing and exporting PPTM (PowerPoint Macro-Enabled Presentation), POTX (PowerPoint Template), and POTM (PowerPoint Macro-Enabled Template) file formats in the EJ2 PowerPoint library.
+- Added Decryption API support to open and work with password-protected PowerPoint presentations.
+- Added Write Protection API support to secure presentations from unauthorized modifications.
+- Implemented complete AutoShapeType support with all 171 PowerPoint AutoShape types.
+- Added support for Header and Footer elements in PowerPoint presentations.
+
+##35.2.14 (2026-11-26)
 
 ### PowerPoint
 

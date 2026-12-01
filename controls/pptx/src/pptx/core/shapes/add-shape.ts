@@ -7,7 +7,7 @@
  * - `dml-main.xsd` `CT_NonVisualDrawingProps` (~816): `@id`, `@name` required
  * - `dml-main.xsd` `CT_NonVisualDrawingShapeProps` (~822): no `@txBox` for freeforms
  * - `dml-main.xsd` `CT_Transform2D` (~635); `CT_ShapeProperties` (~2245)
- * - `dml-main.xsd` `ST_ShapeType` (~1717): `line`, `rect`, `ellipse`, `arc`
+ * - `dml-main.xsd` `ST_ShapeType` (~1717): every token {@link autoShapePrst} returns
  * - `dml-main.xsd` `CT_PresetGeometry2D` (~2088): `@prst` required + optional `avLst`
  * - `dml-main.xsd` `CT_LineProperties` / `CT_SolidColorFillProperties`: `a:ln`, `a:solidFill`
  *

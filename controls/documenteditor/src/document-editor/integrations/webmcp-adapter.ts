@@ -321,18 +321,22 @@ export class WebMcpDocumentEditor {
             }
             if (args.searchHighlightColor !== undefined) {
                 settings.searchHighlightColor = args.searchHighlightColor as string;
+                this.parent.docxRenderer.documentEditorSettings.searchHighlightColor = settings.searchHighlightColor;
             }
             if (args.fontFamilies !== undefined) {
                 settings.fontFamilies = args.fontFamilies as string[];
             }
             if (args.formFieldSettings !== undefined) {
                 settings.formFieldSettings = args.formFieldSettings as FormFieldSettingsModel;
+                this.parent.docxRenderer.documentEditorSettings.formFieldSettings = settings.formFieldSettings;
             }
             if (args.revisionSettings !== undefined) {
                 settings.revisionSettings = args.revisionSettings as RevisionSettingsModel;
+                this.parent.docxRenderer.documentEditorSettings.revisionSettings = settings.revisionSettings;
             }
             if (args.printDevicePixelRatio !== undefined) {
                 settings.printDevicePixelRatio = args.printDevicePixelRatio as number;
+                this.parent.docxRenderer.documentEditorSettings.printDevicePixelRatio = settings.printDevicePixelRatio;
             }
             if (args.enableOptimizedTextMeasuring !== undefined) {
                 settings.enableOptimizedTextMeasuring = args.enableOptimizedTextMeasuring as boolean;

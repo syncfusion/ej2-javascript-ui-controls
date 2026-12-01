@@ -5,10 +5,14 @@ import { Revision } from './track-changes';
 import { CommentReviewPane } from '../comments';
 import { Button } from '@syncfusion/ej2-buttons';
 import { DropDownButtonModel, DropDownButton, MenuEventArgs, ItemModel } from '@syncfusion/ej2-splitbuttons';
-import { TextElementBox, ElementBox, ImageElementBox, FieldElementBox, TextFormField, DropDownFormField, CheckBoxFormField, ParagraphWidget, TableWidget, ChartElementBox } from '../viewer/page';
-import { WRowFormat, WCharacterFormat, TextPosition } from '../index';
-import { HelperMethods } from '../editor/editor-helper';
-import { Dictionary, RevisionType } from '../../base/index';
+import {
+    ChartElementBox, CheckBoxFormField, Dictionary, DropDownFormField, ElementBox, FieldElementBox,
+    ImageElementBox, ParagraphWidget, TableWidget, TextElementBox, TextFormField, WCharacterFormat, WRowFormat, RevisionBase
+} from '@syncfusion/ej2-docx-renderer';
+
+import { HelperMethods, TextPosition } from '../index';
+
+import { RevisionType } from '../../base/index';
 /**
  * Track changes pane
  */
@@ -43,7 +47,7 @@ export class TrackChangesPane {
     private menuDropDownButton: DropDownButton;
     private currentSelectedRevisionInternal: Revision;
     private viewTypeitems: ItemModel[] = [];
-    public changes: Dictionary<Revision, ChangesSingleView>;
+    public changes: Dictionary<RevisionBase, ChangesSingleView>;
     //public revisions: Revision[];
     /**
      * @private
@@ -64,7 +68,6 @@ export class TrackChangesPane {
         this.commentReviewPane.reviewTab.hideTab(1, visible);
         this.owner.notify('reviewPane', {changes: !visible, comment: this.commentReviewPane.isCommentTabVisible});
     }
-
 
     public get currentSelectedRevision(): Revision {
         return this.currentSelectedRevisionInternal;
@@ -96,7 +99,6 @@ export class TrackChangesPane {
             selectedElement.parentElement.scrollIntoView({ block: 'nearest' });
         }
     }
-
 
     public constructor(owner: DocumentEditor, commentReviewPane: CommentReviewPane) {
         this.owner = owner;
@@ -355,7 +357,7 @@ export class TrackChangesPane {
             this.menuDropDownButton.items[1].text = this.locale.getConstant('Reject all') + ' ' + revisionType +
                 ' ' + this.locale.getConstant('By').toLowerCase() + ' ' + this.selectedUser;
         }
-        if (this.owner.documentHelper.isDocumentProtected || this.owner.isReadOnly) {
+        if (this.owner.docxRenderer.isDocumentProtected || this.owner.isReadOnly) {
             this.menuDropDownButton.disabled = true;
         }
         else {
@@ -487,7 +489,7 @@ export class TrackChangesPane {
             }
             if (!this.enableButtons && !this.menuoptionEle.classList.contains('e-de-overlay')) {
                 this.menuoptionEle.classList.add('e-de-overlay');
-            } else if (this.menuoptionEle.classList.contains('e-de-overlay') && !this.owner.documentHelper.isDocumentProtected && !this.owner.isReadOnly) {
+            } else if (this.menuoptionEle.classList.contains('e-de-overlay') && !this.owner.docxRenderer.isDocumentProtected && !this.owner.isReadOnly) {
                 this.menuoptionEle.classList.remove('e-de-overlay');
             }
             this.isChangesTabVisible = true;
@@ -574,7 +576,7 @@ export class TrackChangesPane {
         this.owner.revisions.revisions.length = 0;
         if (this.changes && this.changes.length > 0) {
             for (let i: number = 0; i < this.changes.length; i++) {
-                let revision: Revision = this.changes.keys[i];
+                let revision: Revision = this.changes.keys[i] as Revision;
                 let changesSingleView: ChangesSingleView = this.changes.get(revision);
                 changesSingleView.clear();
             }
@@ -619,7 +621,7 @@ export class TrackChangesPane {
     public destroy(): void {
         if (this.changes && this.changes.length > 0) {
             for (let i: number = 0; i < this.changes.length; i++) {
-                let revision: Revision = this.changes.keys[i];
+                let revision: Revision = this.changes.keys[i] as Revision;
                 let changesSingleView: ChangesSingleView = this.changes.get(revision);
                 changesSingleView.destroy();
             }
@@ -711,7 +713,7 @@ export class TrackChangesPane {
             if (groupedRange[0] instanceof WRowFormat) {
                 let revisions: Revision[] = [];
                 for (let i = 0; i < groupedRange.length; i++) {
-                    revisions.push((groupedRange[i] as WRowFormat).getRevision((groupedRange[i] as WRowFormat).revisionLength - 1));
+                    revisions.push((groupedRange[i] as WRowFormat).getRevision((groupedRange[i] as WRowFormat).revisionLength - 1) as Revision);
                     if (i === 0) {
                         let changesDiv: HTMLElement = undefined;
                         if (!isNullOrUndefined(currentChangeView.singleInnerDiv)) {
@@ -720,7 +722,7 @@ export class TrackChangesPane {
                         currentChangeView.layoutElementText(revision, groupedRange, changesDiv);
                     } else {
                         currentChangeView.appendRowToTable(groupedRange[i] as WRowFormat, i);
-                        this.changes.add((groupedRange[i] as WRowFormat).getRevision((groupedRange[i] as WRowFormat).revisionLength - 1), currentChangeView);
+                        this.changes.add((groupedRange[i] as WRowFormat).getRevision((groupedRange[i] as WRowFormat).revisionLength - 1) as Revision, currentChangeView);
                     }
                 }
                 this.owner.revisions.groupedView.add(currentChangeView, revisions);
@@ -948,7 +950,7 @@ export class ChangesSingleView {
         let tocFieldDepth: number = 0;
         for (let i: number = 0; i < range.length; i++) {
             let element: (ElementBox | WCharacterFormat | WRowFormat) = range[i] as  (ElementBox | WCharacterFormat | WRowFormat);
-            let currentRevision: Revision =  this.compareAndGetSameTypeRevision(revision, element.getAllRevision());
+            let currentRevision: Revision =  this.compareAndGetSameTypeRevision(revision, element.getAllRevision() as Revision[]);
             if (revisions.length === 0 || revisions.indexOf(currentRevision) === -1) {
                 revisions.push(currentRevision);
             }
@@ -1012,8 +1014,8 @@ export class ChangesSingleView {
                 } else if ((fieldCode.match('HYPERLINK ') && !isHyperlinkField) || fieldCode.match('MERGEFIELD') || fieldCode.match('FORMTEXT') || fieldCode.match('PAGE ')) {
                     text += this.owner.editorModule.retrieveFieldResultantText(element.fieldEnd);
                 } else if (element.formFieldData) {
-                    let emptyChar: string = this.owner.documentHelper.textHelper.repeatChar(
-                        this.owner.documentHelper.textHelper.getEnSpaceCharacter(), 5);
+                    let emptyChar: string = this.owner.docxRenderer.textHelper.repeatChar(
+                        this.owner.docxRenderer.textHelper.getEnSpaceCharacter(), 5);
                     if (text !== '') {
                         fragment.appendChild(this.addSpan(text));
                         text = '';
@@ -1032,7 +1034,7 @@ export class ChangesSingleView {
                     text = '';
                 }
                 let imageEle: HTMLImageElement = createElement('img') as HTMLImageElement;
-                imageEle.setAttribute('src', this.owner.documentHelper.getImageString(element));
+                imageEle.setAttribute('src', this.owner.docxRenderer.getImageString(element));
                 imageEle.classList.add('e-de-tc-shrink-img');
                 fragment.appendChild(imageEle);
             } else if (element instanceof WRowFormat) {
@@ -1087,6 +1089,7 @@ export class ChangesSingleView {
         return span;
     }
     private acceptButtonClick(): void {
+        this.revision = this.owner.editorModule.ensureEditorRevision(this.revision);
         this.revision.accept();
         if (this.owner.enableHeaderAndFooter) {
             this.owner.editorModule.updateHeaderFooterWidget();
@@ -1094,6 +1097,7 @@ export class ChangesSingleView {
     }
 
     private rejectButtonClick(): void {
+        this.revision = this.owner.editorModule.ensureEditorRevision(this.revision);
         this.revision.reject();
         if (this.owner.enableHeaderAndFooter) {
             this.owner.editorModule.updateHeaderFooterWidget();

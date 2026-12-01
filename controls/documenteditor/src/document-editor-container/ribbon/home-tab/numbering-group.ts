@@ -5,9 +5,9 @@ import { RIBBON_ID } from '../ribbon-base/ribbon-constants';
 import { ItemModel, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { RibbonItemModel, RibbonItemSize, RibbonSplitButtonSettingsModel } from '@syncfusion/ej2-ribbon';
 import { BulletListHelper } from '../../helper/bullet-list-helper';
-import { ListLevelPattern } from '../../../document-editor/base';
 import { ElementsMap } from '../../helper/ribbon-interfaces';
 import { Ribbon } from '../ribbon';
+import { ListLevelPattern } from '@syncfusion/ej2-docx-renderer';
 
 // Numbering list constants
 export const NUMBER_LIST_ID: string = '_number_list';

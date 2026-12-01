@@ -209,7 +209,7 @@ export class PivotButton implements IAction {
                             if (dropdownElement) {
                                 const valueFiedDropDownList: DropDownList = getInstance(dropdownElement, DropDownList) as DropDownList;
                                 valueFiedDropDownList.dataSource = valueData;
-                                valueFiedDropDownList.value = !parent.chartSettings.enableMultipleAxis ?
+                                valueFiedDropDownList.value = !PivotUtil.isMultiAxisChart(parent.chartSettings) ?
                                     parent.pivotChartModule.currentMeasure : valueData[0].value;
                             } else {
                                 this.createChartValueDropdown(element, valueData);
@@ -457,18 +457,19 @@ export class PivotButton implements IAction {
             // instance carries a default `type`.
             aggregation = fieldObj.aggregateType === 'CalculatedField' ? 'CalculatedField' :
                 (axis === 'values' && field[i as number].type ? field[i as number].type : fieldObj.aggregateType);
-            if (axis === 'values') {
+            if (axis === 'values' && (this.parent.dataType === 'olap' || aggregation === 'CalculatedField')) {
                 aggregation = aggregation || 'Sum';
-            } else if (aggregation !== 'DistinctCount' && fieldObj.type !== 'number') {
+            } else if (aggregation !== 'DistinctCount' && fieldObj.type !== 'number' && (axis !== 'values' || !!aggregation)) {
                 // Date-typed value fields keep their configured Min/Max summary in
-                // the button caption and tooltip (PIVOT-MINMAX); string and other
-                // non-number fields keep the Count behavior.
+                // the button caption and tooltip (PIVOT-MINMAX); string fields keep
+                // Count/DistinctCount; other non-number fields (including a string
+                // field configured with an unsupported type such as Sum) show Count.
                 if (fieldObj.type === 'string' &&
-                    this.menuOption.stringAggregateTypes.indexOf(fieldObj.aggregateType as AggregateTypes) !== -1) {
-                    aggregation = fieldObj.aggregateType;
+                    this.menuOption.stringAggregateTypes.indexOf(aggregation as AggregateTypes) !== -1) {
+                    aggregation = aggregation as string;
                 } else if ((fieldObj.type === 'date' || fieldObj.type === 'datetime') &&
-                    (fieldObj.aggregateType === 'Min' || fieldObj.aggregateType === 'Max')) {
-                    aggregation = fieldObj.aggregateType;
+                    (axis === 'values' || aggregation === 'Min' || aggregation === 'Max')) {
+                    aggregation = aggregation as string;
                 } else {
                     aggregation = 'Count';
                 }
@@ -566,7 +567,7 @@ export class PivotButton implements IAction {
         const ddlDiv: HTMLElement = createElement('div', { className: cls.GROUP_CHART_VALUE_DROPDOWN_DIV });
         element.appendChild(ddlDiv);
         const dropdownValue: string = valueData.length > 0 ? (
-            !parent.chartSettings.enableMultipleAxis ? parent.pivotChartModule.currentMeasure : valueData[0].value
+            !PivotUtil.isMultiAxisChart(parent.chartSettings) ? parent.pivotChartModule.currentMeasure : valueData[0].value
         ) : null;
         const valueFiedDropDownList: DropDownList = new DropDownList({
             dataSource: valueData,

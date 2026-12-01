@@ -419,7 +419,7 @@ export class AIAssist {
                 'displayText?: string (text to display in the cell, omit to keep existing), ' +
                 'range?: string (target cell or range, defaults to selected cell) }',
             save:
-                '{ saveType: "xlsx"|"xls"|"csv"|"pdf" (default "xlsx") }'
+                '{ saveType: "xlsx"|"xls"|"xlsb"|"csv"|"pdf" (default "xlsx") }'
         };
         return schemas[action as AssistAction];
     }

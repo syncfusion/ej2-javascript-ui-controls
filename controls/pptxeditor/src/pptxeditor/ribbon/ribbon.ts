@@ -37,8 +37,12 @@ import {
 import { localize } from '../localization/localization';
 
 /** Accept attribute for the Open from Device file picker. */
-const PPTX_FILE_ACCEPT: string =
-  '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation';
+const PRESENTATION_FILE_ACCEPT: string = [
+    '.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    '.pptm', 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+    '.potx', 'application/vnd.openxmlformats-officedocument.presentationml.template',
+    '.potm', 'application/vnd.ms-powerpoint.template.macroEnabled.12'
+].join(',');
 
 /** Minimal EJ2 instance shape used when clearing orphaned host chrome. */
 interface Ej2InstanceLike {
@@ -1080,7 +1084,7 @@ export class EditorRibbon {
         }
         const input: HTMLInputElement = document.createElement('input');
         input.type = 'file';
-        input.accept = PPTX_FILE_ACCEPT;
+        input.accept = PRESENTATION_FILE_ACCEPT;
         input.className = 'ej2-pptx-ribbon-file-input';
         input.setAttribute('aria-hidden', 'true');
         input.tabIndex = -1;

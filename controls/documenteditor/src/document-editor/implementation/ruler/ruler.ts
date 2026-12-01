@@ -152,7 +152,6 @@ export class Ruler {
         this.rulerHelper = rulerHelper;
     }
 
-
     /**
      * @private
      * @returns {void} To append the ruler
@@ -522,7 +521,6 @@ export class Ruler {
     //     return line;
     // }
 
-
     // /**
     //  * updateSegmentWidth method\
     //  *
@@ -611,7 +609,6 @@ export class Ruler {
         return svg;
     }
 
-
     /**
      * Method to bind events for the ruler \
      *
@@ -621,7 +618,6 @@ export class Ruler {
     private wireEvents(): void {
         //wire Events
     }
-
 
     /**
      *  Method to unbind events for the ruler \
@@ -641,7 +637,6 @@ export interface RulerSegment {
     segment: SVGElement;
     label: SVGTextElement;
 }
-
 
 /**
  * @private

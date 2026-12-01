@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## 35.2.15 (2026-12-01)
+
+### RichTextEditor
+
+#### Bug Fixes
+
+- `#I890768` - Now, reverting list formatting preserves the original list alignment and formatting for content pasted from Microsoft Word.
+
+- `#I893628` - Now, the Backspace action correctly removes only the selected list items without affecting the remaining list content in the Rich Text Editor.
+
 ## 35.2.12 (2026-11-18)
 
 ### RichTextEditor

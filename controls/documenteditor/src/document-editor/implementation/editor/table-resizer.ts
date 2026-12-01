@@ -1,20 +1,21 @@
-import { TableWidget, TableCellWidget, Page, BodyWidget, TableRowWidget, Widget, WColumn } from '../index';
+import {
+    BodyWidget, Page, Point, TableCellWidget, TableRowWidget, TableWidget,
+    WColumn, WRowFormat, Widget , IWidget
+} from '@syncfusion/ej2-docx-renderer';
 import { DocumentEditor } from '../../document-editor';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { Selection } from '../index';
-import { Point, HelperMethods } from './editor-helper';
-import { WRowFormat } from '../index';
-import { LayoutViewer } from '../index';
+
+import { HelperMethods, Selection } from '../index';
+
 import { TableAlignment } from '../../index';
 import { TableHistoryInfo, RowFormatHistoryInfo, CellFormatHistoryInfo } from '../index';
-import { DocumentHelper, IWidget } from '../viewer';
+import { DocumentHelper, LayoutViewer  } from '../viewer';
 /**
  * @private
  */
 export class TableResizer {
     public owner: DocumentEditor;
     public documentHelper: DocumentHelper;
-    public resizeNode: number = 0;
     public resizerPosition: number = -1;
     private lastColumnDragCells: TableCellWidget[] = undefined;
     private isLastColumnDrag: boolean = false;
@@ -34,12 +35,21 @@ export class TableResizer {
     private getModuleName(): string {
         return 'TableResizer';
     }
-
+    public get resizeNode(): number {
+        return this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties ?
+            this.owner.docxRenderer.editorProperties.resizeNode : 0;
+    }
+    public set resizeNode(value: number) {
+        if (this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties) {
+            this.owner.docxRenderer.editorProperties.resizeNode = value;
+        }
+    }
     public updateResizingHistory(touchPoint: Point): void {
         if (this.owner.editorHistoryModule) {
             this.owner.editorHistoryModule.updateResizingHistory(touchPoint, this);
         }
         this.documentHelper.isRowOrCellResizing = false;
+        this.owner.docxRenderer.editorProperties.resizingRowFormat = undefined;
         this.owner.isShiftingEnabled = false;
         this.resizerPosition = -1;
         this.lastColumnDragCells = undefined;
@@ -47,14 +57,15 @@ export class TableResizer {
         this.isLastColumnDrag = false;
     }
     public handleResize(point: Point): void {
-        this.owner.documentHelper.isRowOrCellResizing = true;
         this.lastColumnDragCells = undefined;
         this.lastColumnDragWidths = undefined;
         this.isLastColumnDrag = false;
         this.startingPoint.x = point.x;
         this.startingPoint.y = point.y;
-        //Initialize resizing history.
+        //Initialize resizing history. The resizing flag is set only afterwards, since the relayout done while
+        //initializing the history must convert the row height from points to pixels like a normal layout.
         this.owner.editorHistoryModule.initResizingHistory(point, this);
+        this.owner.documentHelper.isRowOrCellResizing = true;
     }
 
     //Table Resizing implementation starts
@@ -353,12 +364,13 @@ export class TableResizer {
         if (this.resizerPosition > -1) {
             row = table.childWidgets[this.resizerPosition] as TableRowWidget;
             if (row) {
+                this.owner.docxRenderer.editorProperties.resizingRowFormat = row.rowFormat;
                 this.updateRowHeight(row, dragValue);
             }
             selection.selectPosition(selection.start, selection.end);
         }
         if (table.isInsideTable) {
-            const parentTable: TableWidget = this.owner.documentHelper.layout.getParentTable(table);
+            const parentTable: TableWidget = this.owner.documentHelper.docxRenderer.layout.getParentTable(table);
             this.owner.isLayoutEnabled = true; //layouting is enabled to layout the parent table of the nested table.
             table = parentTable;
         }
@@ -372,7 +384,7 @@ export class TableResizer {
         if (table === this.currentResizingTable) {
             this.owner.editorModule.layoutItemBlock(table, false);
         }
-        this.owner.documentHelper.layout.reLayoutTable(table);
+        this.owner.documentHelper.docxRenderer.layout.reLayoutTable(table);
         this.owner.editorModule.isSkipOperationsBuild = this.owner.enableCollaborativeEditing;
         this.owner.editorModule.reLayout(this.owner.selectionModule);
         this.owner.editorModule.isSkipOperationsBuild = false;
@@ -477,7 +489,7 @@ export class TableResizer {
         if (rowFormat.heightType === 'Auto') {
             rowFormat.heightType = 'AtLeast';
             const row: TableRowWidget = rowFormat.ownerBase as TableRowWidget;
-            const currentHeight: number = this.owner.documentHelper.layout.getRowHeight(row, [row]);
+            const currentHeight: number = this.owner.documentHelper.docxRenderer.layout.getRowHeight(row, [row]);
             //the minimum height of the Row in MS word is 2.7 points which is equal to 3.6 pixel.
             if (currentHeight + dragValue >= 2.7 && rowFormat.height !== currentHeight + dragValue) {
                 rowFormat.height = currentHeight + dragValue;
@@ -520,7 +532,7 @@ export class TableResizer {
         let selectionFlag: boolean = true;
         const selection: Selection = this.owner.selectionModule;
         this.owner.editorModule.setOffsetValue(selection);
-        table = table.combineWidget(this.viewer) as TableWidget;
+        table = table.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
         if (isNullOrUndefined(this.currentResizingTable.tableHolder)) {
             //When combining the table. If the table is destroyed. Need to update the currentResizing property.
             this.currentResizingTable = table;
@@ -1181,10 +1193,10 @@ export class TableResizer {
         table.isGridUpdated = true;
         this.viewer.owner.isLayoutEnabled = true;
         if (table.isInsideTable) {
-            const parentTable: TableWidget = this.documentHelper.layout.getParentTable(table);
-            this.documentHelper.layout.reLayoutTable(parentTable); // Need to optmize this.
+            const parentTable: TableWidget = this.documentHelper.owner.docxRenderer.layout.getParentTable(table);
+            this.documentHelper.owner.docxRenderer.layout.reLayoutTable(parentTable); // Need to optmize this.
         } else {
-            this.documentHelper.layout.reLayoutTable(table);
+            this.documentHelper.owner.docxRenderer.layout.reLayoutTable(table);
         }
         this.owner.editorModule.getOffsetValue(this.documentHelper.selection);
         this.owner.editorModule.isSkipOperationsBuild = this.owner.enableCollaborativeEditing;

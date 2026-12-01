@@ -4,7 +4,8 @@ import { RIBBON_ID } from '../ribbon-base/ribbon-constants';
 import { createElement, isNullOrUndefined, L10n, updateCSSText } from '@syncfusion/ej2-base';
 import { ItemModel } from '@syncfusion/ej2-splitbuttons';
 import { RibbonItemModel, RibbonSplitButtonSettingsModel, RibbonItemSize } from '@syncfusion/ej2-ribbon';
-import { ParagraphWidget } from '../../../document-editor/implementation/viewer/page';
+import { ParagraphWidget } from '@syncfusion/ej2-docx-renderer';
+
 import { BulletListHelper } from '../../helper/bullet-list-helper';
 import { ElementsMap } from '../../helper/ribbon-interfaces';
 import { MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
@@ -25,7 +26,6 @@ export class BulletsGroup {
     private ribbonId: string;
     private localObj: L10n;
     private eventHandlers: { [key: string]: { element: HTMLElement, handler: (e: MouseEvent) => void } } = {};
-
 
     // HTML Elements for bullet options
     private bulletElements: ElementsMap = {};
@@ -163,7 +163,6 @@ export class BulletsGroup {
         return BulletListHelper.createBulletListTag(ulTag, iconCss, isNone, this.localObj);
     }
 
-
     private updateSelectedBulletListType(listText: string): void {
         BulletListHelper.updateSelectedBulletListType(listText, this.bulletElements);
     }
@@ -205,7 +204,6 @@ export class BulletsGroup {
         }
     }
 
-
     private applyBulletStyle(style: string): void {
         const appliedStyle: { value: string } = { value: this.appliedBulletStyle };
         BulletListHelper.applyBulletStyle(this.documentEditor, style, appliedStyle);
@@ -213,12 +211,10 @@ export class BulletsGroup {
         this.refreshHomeSelection();
     }
 
-
     private bulletNoneClick(): void {
         BulletListHelper.clearList(this.documentEditor);
         this.refreshHomeSelection();
     }
-
 
     private bulletDotClick(): void {
         this.applyBulletStyle('dot');

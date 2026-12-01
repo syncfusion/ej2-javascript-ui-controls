@@ -1,9 +1,10 @@
 import { DocumentEditor } from '../../document-editor';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { BaseHistoryInfo, MarkerInfo, Operation } from './base-history-info';
-import { CommentCharacterElementBox, EditRangeStartElementBox, ElementBox } from '../viewer/page';
+import { Action, CONTROL_CHARACTERS, CommentCharacterElementBox, EditRangeStartElementBox, ElementBox } from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentHelper } from '../viewer';
-import { Action, CONTROL_CHARACTERS } from '../../base/types';
+
 import { TextPosition} from '../index';
 /**
  * EditorHistory preservation class

@@ -1,13 +1,17 @@
-import { Dictionary } from '../../base/dictionary';
+import {
+    BlockWidget, BodyWidget, BookmarkElementBox, CONTROL_CHARACTERS, Dictionary, ElementBox, ElementInfo,
+    FieldElementBox, FindOption, FootnoteElementBox, HeaderFooterWidget, HeaderFooters, ImageElementBox, LineWidget, ListTextElementBox,
+    ParagraphWidget, ShapeElementBox, TextElementBox, TextFrame, Widget
+} from '@syncfusion/ej2-docx-renderer';
+
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { CONTROL_CHARACTERS, FindOption } from '../../base/types';
+
 import { TextPosition } from '../selection/selection-helper';
-import { LineWidget, ElementBox, TextElementBox, ParagraphWidget, BlockWidget, ListTextElementBox, BodyWidget, FieldElementBox, Widget, HeaderFooterWidget, HeaderFooters, ShapeElementBox, TextFrame, FootnoteElementBox, BookmarkElementBox, ImageElementBox } from '../viewer/page';
-import { ElementInfo, TextInLineInfo } from '../editor/editor-helper';
+
 import { TextSearchResult } from './text-search-result';
 import { TextSearchResults } from './text-search-results';
 import { DocumentEditor } from '../../document-editor';
-import { DocumentHelper } from '../index';
+import { DocumentHelper, TextInLineInfo } from '../index';
 import { SearchResultsChangeEventArgs, searchResultsChangeEvent } from '../../base/index';
 /**
  * @private
@@ -328,7 +332,7 @@ export class TextSearch {
             }
         }
         let section: BodyWidget;
-        section = this.documentHelper.pages[0].bodyWidgets[0] as BodyWidget;
+        section = this.documentHelper.docxRenderer.pages[0].bodyWidgets[0] as BodyWidget;
         while (!isNullOrUndefined(section) && section.childWidgets.length === 0) {
             section = section.nextWidget as BodyWidget;
         }
@@ -337,7 +341,7 @@ export class TextSearch {
         }
         this.findInlineText(section, pattern, findOption, isFirstMatch, results, selectionEnd);
 
-        const headerFootersColletion: HeaderFooters[] = this.documentHelper.headersFooters;
+        const headerFootersColletion: HeaderFooters[] = this.documentHelper.owner.docxRenderer.headersFooters;
         for (let i: number = 0; i < headerFootersColletion.length; i++ ) {
             const headerFooters: HeaderFooters = headerFootersColletion[parseInt(i.toString(), 10)];
             if (headerFooters) {
@@ -352,7 +356,7 @@ export class TextSearch {
             }
         }
         // (EJ2-854069) - Added below code to add the search results of the endnote and footnote in the results.
-        const endNoteCollection: FootnoteElementBox[] = this.documentHelper.endnoteCollection;
+        const endNoteCollection: FootnoteElementBox[] = this.documentHelper.owner.docxRenderer.endnoteCollection;
         for (let i: number = 0; i < endNoteCollection.length; i++ ) {
             const endNote: FootnoteElementBox = endNoteCollection[parseInt(i.toString(), 10)];
             if (endNote) {
@@ -361,7 +365,7 @@ export class TextSearch {
                 }
             }
         }
-        const footNoteCollection: FootnoteElementBox[] = this.documentHelper.footnoteCollection;
+        const footNoteCollection: FootnoteElementBox[] = this.documentHelper.owner.docxRenderer.footnoteCollection;
         for (let i: number = 0; i < footNoteCollection.length; i++ ) {
             const footNote: FootnoteElementBox = footNoteCollection[parseInt(i.toString(), 10)];
             if (footNote) {
@@ -376,7 +380,7 @@ export class TextSearch {
     }
     /* eslint-disable-next-line max-len */
     private findInlineText(section: Widget, pattern: RegExp, findOption: FindOption, isFirstMatch: boolean, results: TextSearchResults, selectionEnd: TextPosition): void {
-        let paragraphWidget: ParagraphWidget = this.owner.documentHelper.getFirstParagraphBlock(section.childWidgets[0] as BlockWidget);
+        let paragraphWidget: ParagraphWidget = this.owner.docxRenderer.getFirstParagraphBlock(section.childWidgets[0] as BlockWidget);
         /* eslint-disable-next-line max-len */
         while (!isNullOrUndefined(paragraphWidget) && paragraphWidget.childWidgets.length === 1 && (paragraphWidget.childWidgets[0] as LineWidget).children.length === 0) {
             paragraphWidget = this.owner.selectionModule.getNextParagraphBlock(paragraphWidget) as ParagraphWidget;
@@ -427,28 +431,4 @@ export class TextSearch {
         return textPosition;
     }
 }
-/**
- * @private
- */
-export class SearchWidgetInfo {
-    private leftInternal: number = 0;
-    private widthInternal: number = 0;
 
-    public get left(): number {
-        return this.leftInternal;
-    }
-    public set left(value: number) {
-        this.leftInternal = value;
-    }
-    public get width(): number {
-        return this.widthInternal;
-    }
-    public set width(value: number) {
-        this.widthInternal = value;
-    }
-
-    public constructor(left: number, width: number) {
-        this.leftInternal = left;
-        this.widthInternal = width;
-    }
-}

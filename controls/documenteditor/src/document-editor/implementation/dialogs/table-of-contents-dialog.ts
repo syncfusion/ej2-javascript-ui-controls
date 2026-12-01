@@ -4,7 +4,8 @@ import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { ListView, SelectEventArgs } from '@syncfusion/ej2-lists';
 import { TableOfContentsSettings } from '../index';
-import { TabLeader } from '../../base/types';
+import { TabLeader } from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentHelper } from '../viewer';
 import { DialogUtility, showSpinner, hideSpinner } from '@syncfusion/ej2-popups';
 /**
@@ -195,7 +196,6 @@ export class TableOfContentsDialog {
         });
         this.rightAlignDiv.appendChild(this.rightAlign1);
 
-
         this.pageNumber = new CheckBox({ label: locale.getConstant('Show page numbers'), enableRtl: isRtl, checked: true, change: this.changePageNumberValue });
 
         this.rightAlign = new CheckBox({ label: locale.getConstant('Right align page numbers'), enableRtl: isRtl, checked: true, change: this.changeRightAlignValue });
@@ -254,7 +254,6 @@ export class TableOfContentsDialog {
             this.rightBottomGeneralDiv.classList.add('e-de-rtl');
         }
 
-
         //let buildTableDiv: HTMLDivElement = createElement('div', { className: 'e-de-toc-dlg-sub-container' }) as HTMLDivElement;
 
         this.buildTableLabel = createElement('div', { className: 'e-de-toc-dlg-main-heading e-de-toc-dlg-build-table', innerHTML: locale.getConstant('Build table of contents from') + ':' });
@@ -285,7 +284,6 @@ export class TableOfContentsDialog {
         this.td2.appendChild(this.tocLabel);
         this.tr1.appendChild(this.td1); this.tr1.appendChild(this.td2);
         this.table.appendChild(this.tr1);
-
 
         this.tableDiv = createElement('div', { id: 'table_div', className: 'e-de-toc-table-div' }) as HTMLDivElement;
         this.table1 = <HTMLTableElement>createElement('TABLE');
@@ -471,7 +469,6 @@ export class TableOfContentsDialog {
         this.resetButton = new Button({ cssClass: 'e-btn e-flat' });
         this.resetButton.appendTo(this.resetElement);
         this.resetElement.addEventListener('click', this.resetClickHandler);
-
 
        // let tocStylesDiv: HTMLDivElement = createElement('div', { id: 'tocStyles_div', className: 'e-de-toc-dlg-sub-container' }) as HTMLDivElement;
 

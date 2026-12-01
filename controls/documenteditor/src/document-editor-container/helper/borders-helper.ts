@@ -1,5 +1,6 @@
 // src/document-editor-container/helper/borders-helper.ts
-import { DocumentEditor, BorderSettings, BorderType, LineStyle } from '../../document-editor/index';
+import { DocumentEditor, BorderSettings } from '../../document-editor/index';
+import { BorderType, LineStyle } from '@syncfusion/ej2-docx-renderer';
 import { L10n, createElement, updateCSSText } from '@syncfusion/ej2-base';
 
 /**

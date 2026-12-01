@@ -1,11 +1,12 @@
 /* eslint-disable */
 import { L10n, createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { TextSearchResults } from '../index';
+import { MatchResults, TextSearchResults } from '../index';
 import { Button } from '@syncfusion/ej2-buttons';
 import { ListView, SelectEventArgs } from '@syncfusion/ej2-lists';
-import { ElementBox, TextElementBox, ErrorTextElementBox } from '../viewer/page';
+import { ElementBox, ErrorTextElementBox, TextElementBox } from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentEditor } from '../../document-editor';
-import { MatchResults } from '../editor/editor-helper';
+
 import { createSpinner, showSpinner, hideSpinner } from '@syncfusion/ej2-popups';
 import { DocumentHelper } from '../viewer';
 /**
@@ -297,7 +298,6 @@ export class SpellCheckDialog {
             this.handleRetrievedSuggestion(error, suggestions);
         }
     }
-
 
     private handleRetrievedSuggestion(error: string, suggestions: string[]): void {
         error = this.parent.spellCheckerModule.manageSpecialCharacters(error, undefined, true);

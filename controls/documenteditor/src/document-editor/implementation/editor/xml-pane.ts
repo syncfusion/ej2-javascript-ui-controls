@@ -1,4 +1,5 @@
-import { LayoutViewer, DocumentHelper, ElementBox, ContentControl } from '../index';
+import { ContentControl, ElementBox } from '@syncfusion/ej2-docx-renderer';
+import { DocumentHelper, LayoutViewer } from '../index';
 import { createElement, isNullOrUndefined, L10n, classList } from '@syncfusion/ej2-base';
 import { TreeView, ContextMenu as Menu, MenuItemModel, ContextMenuModel, BeforeOpenCloseMenuEventArgs, MenuEventArgs } from '@syncfusion/ej2-navigations';
 import { DropDownList, SelectEventArgs } from '@syncfusion/ej2-dropdowns';
@@ -453,8 +454,8 @@ export class XmlPane {
             }
             const start = this.documentHelper.selection.start.clone();
             const end = this.documentHelper.selection.end.clone();
-            for (let i = 0; i < this.documentHelper.contentControlCollection.length; i++) {
-                let contentControl = this.documentHelper.contentControlCollection[i];
+            for (let i = 0; i < this.documentHelper.owner.docxRenderer.contentControlCollection.length; i++) {
+                let contentControl = this.documentHelper.owner.docxRenderer.contentControlCollection[i];
                 if (contentControl.contentControlProperties.xmlMapping && contentControl.contentControlProperties.xmlMapping.xPath === xpath && contentControl.contentControlProperties.type !== 'CheckBox') {
                     const text: string = this.documentHelper.owner.editor.getResultContentControlText(contentControl);
                     if (text !== updatedText) {
@@ -484,8 +485,8 @@ export class XmlPane {
         }
         const start = this.documentHelper.selection.start.clone();
         const end = this.documentHelper.selection.end.clone();
-        for (let i = 0; i < this.documentHelper.contentControlCollection.length; i++) {
-            let contentControl = this.documentHelper.contentControlCollection[i];
+        for (let i = 0; i < this.documentHelper.owner.docxRenderer.contentControlCollection.length; i++) {
+            let contentControl = this.documentHelper.owner.docxRenderer.contentControlCollection[i];
             if (contentControl.contentControlProperties.xmlMapping && contentControl.contentControlProperties.xmlMapping.xPath === xpath && contentControl.contentControlProperties.type !== 'CheckBox') {
                 this.updateContentControl(contentControl, isChecked);
             }
@@ -662,9 +663,9 @@ export class XmlPane {
                 // To check whether the xml Mapping were newly added or the existing one for closing/opening xml pane.
                 if (!this.isAddedDocumentXml) {
                     this.isAddedDocumentXml = true;
-                    for (let i: number = 0; i < this.documentHelper.customXmlData.length; i++) {
-                        const key: string = this.documentHelper.customXmlData.keys[i];
-                        const xmlValue: string = this.documentHelper.customXmlData.get(key);
+                    for (let i: number = 0; i < this.documentHelper.owner.docxRenderer.customXmlData.length; i++) {
+                        const key: string = this.documentHelper.owner.docxRenderer.customXmlData.keys[i];
+                        const xmlValue: string = this.documentHelper.owner.docxRenderer.customXmlData.get(key);
                         if (!isNullOrUndefined(xmlValue)) {
                             this.addDataFromCustomXML(xmlValue);
                         }

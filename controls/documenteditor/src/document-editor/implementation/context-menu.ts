@@ -1,16 +1,19 @@
 import { ContextMenu as Menu, ContextMenuModel, MenuItemModel, MenuEventArgs, BeforeOpenCloseMenuEventArgs } from '@syncfusion/ej2-navigations';
-import { LayoutViewer, DocumentHelper } from './viewer';
+import { DocumentHelper } from './viewer';
 import { isNullOrUndefined, L10n, classList, Browser } from '@syncfusion/ej2-base';
 import { DocumentEditor } from '../document-editor';
-import { Selection, ContextElementInfo } from './index';
+import { Selection, LayoutViewer, ContextElementInfo, HelperMethods } from './index';
 import { TextPosition } from './selection/selection-helper';
-import { FieldElementBox, ElementBox, TextFormField, CheckBoxFormField, DropDownFormField, ContentControl, ErrorTextElementBox} from './viewer/page';
+import {
+    CheckBoxFormField, ContentControl, DropDownFormField, ElementBox, ErrorTextElementBox,
+    FieldElementBox, Point, TextFormField
+} from '@syncfusion/ej2-docx-renderer';
+
 import { SpellChecker } from './spell-check/spell-checker';
-import { HelperMethods, Point } from './editor/editor-helper';
+
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { DialogUtility } from '@syncfusion/ej2-popups';
 import { createElement } from '@syncfusion/ej2-base';
-
 
 const CONTEXTMENU_LOCK: string = '_contextmenu_lock';
 const CONTEXTMENU_UNLOCK: string = '_contextmenu_unlock';
@@ -516,7 +519,7 @@ export class ContextMenu {
             case id + CONTEXTMENU_UPDATE_FIELD:
                 let isReadOnly: boolean = this.documentHelper.owner.isReadOnlyMode;
                 if (this.documentHelper.selection.isReferenceField() && (!isReadOnly ||
-                    (isReadOnly && this.documentHelper.protectionType === 'FormFieldsOnly'))) {
+                    (isReadOnly && this.documentHelper.owner.docxRenderer.protectionType === 'FormFieldsOnly'))) {
                     this.documentHelper.selection.updateRefField();
                 } else if (!this.documentHelper.owner.isReadOnlyMode) {
                     this.documentHelper.owner.editorModule.updateToc();
@@ -962,7 +965,7 @@ export class ContextMenu {
             isCrossRefField = true;
         }
         if (field instanceof FieldElementBox && isCrossRefField &&
-            (this.documentHelper.protectionType === 'FormFieldsOnly' || !this.documentHelper.owner.isReadOnlyMode)) {
+            (this.documentHelper.owner.docxRenderer.protectionType === 'FormFieldsOnly' || !this.documentHelper.owner.isReadOnlyMode)) {
             updateField.style.display = 'block';
         }
         editField.style.display = 'none';

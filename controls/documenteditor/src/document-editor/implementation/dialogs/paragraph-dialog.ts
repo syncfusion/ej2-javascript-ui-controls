@@ -1,14 +1,14 @@
 import { NumericTextBox, ChangeEventArgs as NumericChangeArgs, NumericFocusEventArgs } from '@syncfusion/ej2-inputs';
-import { LayoutViewer } from '../index';
+import {  } from '../index';
 import { createElement, L10n } from '@syncfusion/ej2-base';
 import { SelectionParagraphFormat } from '../index';
 import { Selection } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { DropDownList, ChangeEventArgs as DropDownChangeArgs } from '@syncfusion/ej2-dropdowns';
-import { WParagraphFormat } from '../index';
-import { TextAlignment, LineSpacingType, OutlineLevel } from '../../base/types';
+import {LineSpacingType, OutlineLevel, TextAlignment, WParagraphFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { RadioButton, ChangeArgs, CheckBox, ChangeEventArgs, ClickEventArgs } from '@syncfusion/ej2-buttons';
-import { DocumentHelper } from '../viewer';
+import { DocumentHelper, LayoutViewer } from '../viewer';
 import { Tab, TabItemModel } from '@syncfusion/ej2-navigations';
 
 /**
@@ -1008,7 +1008,7 @@ export class ParagraphDialog {
         }
         const isListBidi: boolean = paragraphFormat.bidi && selection.paragraphFormat.listId !== -1;
         if (!isListBidi) {
-            this.documentHelper.layout.isBidiReLayout = true;
+            this.documentHelper.owner.docxRenderer.layout.isBidiReLayout = true;
         }
         this.documentHelper.owner.editorModule.setPreviousBlockToLayout();
         this.documentHelper.owner.editorModule.initHistory('ParagraphFormat');
@@ -1023,7 +1023,7 @@ export class ParagraphDialog {
         }
         this.documentHelper.owner.editorModule.reLayout(selection);
         if (!isListBidi) {
-            this.documentHelper.layout.isBidiReLayout = false;
+            this.documentHelper.owner.docxRenderer.layout.isBidiReLayout = false;
         }
     }
     /**

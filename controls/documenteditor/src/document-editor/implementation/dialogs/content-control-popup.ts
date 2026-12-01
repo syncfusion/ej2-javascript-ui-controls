@@ -1,8 +1,8 @@
 import { createElement, isNullOrUndefined, classList } from '@syncfusion/ej2-base';
 import { Button } from '@syncfusion/ej2-buttons';
 import { Popup } from '@syncfusion/ej2-popups';
-import { FieldElementBox, ContentControl } from '../viewer/page';
-import { Point } from '../editor/editor-helper';
+import { ContentControl, FieldElementBox, Point } from '@syncfusion/ej2-docx-renderer';
+
 import { ChangedEventArgs } from '@syncfusion/ej2-calendars';
 import { DocumentEditor } from '../../document-editor';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';

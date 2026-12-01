@@ -1,8 +1,9 @@
 import { createElement, L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { RadioButton, ChangeArgs, CheckBox } from '@syncfusion/ej2-buttons';
 import { DocumentEditor } from '../../document-editor';
-import { DocumentHelper, ElementBox } from '../viewer';
-import { FieldElementBox, CheckBoxFormField } from '../viewer/page';
+import { DocumentHelper } from '../viewer';
+import { CheckBoxFormField, ElementBox, FieldElementBox } from '@syncfusion/ej2-docx-renderer';
+
 import { NumericTextBox, TextBox } from '@syncfusion/ej2-inputs';
 
 /**
@@ -157,7 +158,6 @@ export class CheckBoxFormFieldDialog {
         this.exactDiv.appendChild(this.exactNumberDiv);
         this.exactNumberDiv.appendChild(this.exactNumber);
         this.exactlyNumber.appendTo(this.exactNumber);
-
 
         this.dialogDiv.appendChild(this.fieldSettingsLabel);
 

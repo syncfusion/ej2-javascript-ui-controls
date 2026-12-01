@@ -1,5 +1,6 @@
 import { L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { Dictionary, DocumentEditor } from '../../document-editor/index';
+import { DocumentEditor } from '../../document-editor/index';
+import { Dictionary } from '@syncfusion/ej2-docx-renderer';
 import { RibbonGalleryItemModel } from '@syncfusion/ej2-ribbon';
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { StyleInfo } from './ribbon-interfaces';

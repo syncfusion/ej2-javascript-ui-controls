@@ -56,7 +56,7 @@ export class Insert {
         case 'Row':
             if (args.activeSheetIndex === this.parent.activeSheetIndex) {
                 const frozenRow: number = this.parent.frozenRowCount(sheet);
-                if (!shouldDeferRowColDom) {
+                if (!shouldDeferRowColDom && !args.skipRefresh) {
                     if (!this.parent.scrollSettings.enableVirtualization ||
                         args.index <= this.parent.viewport.bottomIndex) {
                         if (args.freezePane) {
@@ -104,7 +104,7 @@ export class Insert {
         case 'Column':
             if (args.activeSheetIndex === this.parent.activeSheetIndex) {
                 const frozenCol: number = this.parent.frozenColCount(sheet);
-                if (!shouldDeferRowColDom) {
+                if (!shouldDeferRowColDom && !args.skipRefresh) {
                     if (!this.parent.scrollSettings.enableVirtualization || args.index <= this.parent.viewport.rightIndex) {
                         if (args.freezePane) {
                             this.parent.renderModule.refreshSheet(false, false, true);

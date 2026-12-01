@@ -772,6 +772,11 @@ export interface InsertDeleteModelArgs {
     prevAction?: string;
     freezePane?: boolean;
     isRedo?: boolean;
+    formulaChanges?: { sheetId: number; row: number; col: number; formula: string }[];
+    deletedPredicates?: object[];
+    filterPredicates?: object[];
+    deletedFilterRange?: { useFilterRange: boolean; range: number[]; allowHeaderFilter?: boolean };
+    filterRange?: { useFilterRange: boolean; range: number[]; allowHeaderFilter?: boolean };
 }
 
 /**
@@ -879,6 +884,7 @@ export interface InsertDeleteEventArgs {
     isInsert?: boolean;
     freezePane?: boolean;
     definedNames?: DefineNameModel[];
+    formulaChanges?: { sheetId: number; row: number; col: number; formula: string }[];
     isMethod?: boolean;
     isUndoRedo?: boolean;
     refreshSheet?: boolean;
@@ -886,6 +892,11 @@ export interface InsertDeleteEventArgs {
     name?: string;
     isDelete?: boolean;
     forceUpdate?: boolean;
+    deletedPredicates?: object[];
+    filterPredicates?: object[];
+    deletedFilterRange?: { useFilterRange: boolean; range: number[]; allowHeaderFilter?: boolean };
+    filterRange?: { useFilterRange: boolean; range: number[]; allowHeaderFilter?: boolean };
+    skipRefresh?: boolean;
 }
 
 /**

@@ -13,8 +13,16 @@ export interface TooltipSettingsModel {
     showTooltip?: boolean;
 
     /**
-     * Specifies whether split-task segments display segment-specific tooltip content.
-     * When disabled, hovering a segment displays the complete task tooltip.
+     * Specifies whether the taskbar tooltip shows the values of the hovered segment of a split task
+     * instead of the values of the whole task.
+     *
+     * When enabled, hovering or tapping a segment shows that segment's start date, end date,
+     * duration and progress. Hovering the gap between two segments shows the task tooltip.
+     * The hovered segment is available as `segment` in the `taskbar` template and as
+     * `args.data.segment` in the `beforeTooltipRender` event.
+     *
+     * Takes effect only when `showTooltip` is true and the task has segments mapped through
+     * `taskFields.segments`. For other tasks, the task tooltip is shown.
      *
      * @default false
      */

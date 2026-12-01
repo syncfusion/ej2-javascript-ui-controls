@@ -139,7 +139,7 @@ export class LockedRegionAlert {
         this.banner.appendChild(this.closeButton);
         // Below the ruler (which lives inside the viewer) and above the page area.
         const viewerContainer: HTMLElement = this.owner.documentHelper && this.owner.documentHelper.viewerContainer;
-        const pageContainer: HTMLElement = this.owner.documentHelper && this.owner.documentHelper.pageContainer;
+        const pageContainer: HTMLElement = this.owner.documentHelper && this.owner.docxRenderer.pageContainer;
         if (viewerContainer) {
             viewerContainer.appendChild(this.banner);
         } else {

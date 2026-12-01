@@ -2,14 +2,11 @@ import { L10n, createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { DocumentEditor } from '../../document-editor';
 //import { DocumentEditorRulerModel } from '../ruler-settings-model';
 import { Ruler } from '../ruler/index';
-import { HelperMethods, Point } from '../editor/editor-helper';
-import { ParagraphWidget } from '../viewer';
-import { WTabStop } from '../format/paragraph-format';
-import { TabJustification } from '../../base/types';
-import { TableWidget, TableRowWidget, TableCellWidget, IWidget } from '../viewer/page';
+import { WColumnFormat, WSectionFormat, ParagraphWidget, IWidget, Point, TabJustification, TableCellWidget, TableRowWidget, TableWidget, WTabStop } from '@syncfusion/ej2-docx-renderer';
+
 import { TextPosition } from '../selection';
-import { WColumnFormat, WSectionFormat } from '../format';
 import { Size } from './size';
+import { HelperMethods } from '../index';
 /* eslint-disable */
 /**
  * defines the helper methods for the ruler
@@ -692,7 +689,7 @@ export class RulerHelper {
             rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20;
             if (this.documentEditor.selectionModule.paragraphFormat.bidi) {
                 rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                    20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                    20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
             }
         }
         const value: number = rulerZeroPoint + e.clientX - this.firstLineOffset - this.hRuler.getBoundingClientRect().left;
@@ -732,7 +729,7 @@ export class RulerHelper {
             } else if (this.documentEditor.layoutType === 'Continuous') {
                 if (this.position.paragraph.paragraphFormat.bidi) {
                     rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                        20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                        20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                     maxValue = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20 + 40 - 6;
                     minValue = rightIndentValue + (HelperMethods.convertPointToPixel(42) * this.documentEditor.zoomFactor);
                 } else {
@@ -800,7 +797,7 @@ export class RulerHelper {
         } else if (this.documentEditor.layoutType === 'Continuous') {
             if (this.position.paragraph.paragraphFormat.bidi) {
                 rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                    20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                    20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                 this.maxLimit1 = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20 + 40 - 6;
                 this.minLimit1 = rightPosition + (HelperMethods.convertPointToPixel(42) * this.documentEditor.zoomFactor);
             } else {
@@ -837,7 +834,7 @@ export class RulerHelper {
             } else if (this.documentEditor.layoutType === 'Continuous') {
                 if (this.position.paragraph.paragraphFormat.bidi) {
                     rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                        20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                        20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                 } else {
                     rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20;
                 }
@@ -909,7 +906,7 @@ export class RulerHelper {
         } else if (this.documentEditor.layoutType === 'Continuous') {
             if (this.position.paragraph.paragraphFormat.bidi) {
                 rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                    20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                    20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                 this.maxLimit2 = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20 + 40 - 6;
                 this.minLimit2 = rightPosition + (HelperMethods.convertPointToPixel(42) * this.documentEditor.zoomFactor);
                 this.isHangingIndent = (HelperMethods.getNumberFromString(this.hangingIndent.style.left) - rightPosition)
@@ -945,7 +942,7 @@ export class RulerHelper {
                             - this.documentEditor.selectionModule.sectionFormat.rightMargin)) * this.documentEditor.zoomFactor;
                 } else if (this.documentEditor.layoutType === 'Continuous') {
                     rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                        20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                        20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                 }
                 value = rulerZeroPoint + e.clientX - this.leftLineOffset - this.hRuler.getBoundingClientRect().left;
                 if (this.isHangingIndent) {
@@ -1038,7 +1035,7 @@ export class RulerHelper {
             rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20;
             if (this.documentEditor.selectionModule.paragraphFormat.bidi) {
                 rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                    20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                    20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
             }
         }
         const value: number = rulerZeroPoint + e.clientX - this.rightLineOffset - this.hRuler.getBoundingClientRect().left;
@@ -1068,7 +1065,7 @@ export class RulerHelper {
                             this.documentEditor.selectionModule.sectionFormat.rightMargin)) * this.documentEditor.zoomFactor;
                 } else if (this.documentEditor.layoutType === 'Continuous') {
                     rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor)
-                        - 20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                        - 20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                 }
                 value = rulerZeroPoint + e.clientX - this.rightLineOffset - this.hRuler.getBoundingClientRect().left;
                 const nearestElement: HTMLElement = (HelperMethods.getNumberFromString(
@@ -1136,7 +1133,7 @@ export class RulerHelper {
             rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20;
             if (this.position.paragraph.paragraphFormat.bidi) {
                 rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor)
-                    - 20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                    - 20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
             }
         }
         const value: number = rulerZeroPoint + e.clientX - this.tabStopOffset - this.hRuler.getBoundingClientRect().left;
@@ -1161,7 +1158,7 @@ export class RulerHelper {
                 rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) - 20;
                 if (this.position.paragraph.paragraphFormat.bidi) {
                     rulerZeroPoint = (this.documentEditor.hRuler.zeroPosition * this.documentEditor.zoomFactor) -
-                        20 - (this.documentEditor.viewer.clientArea.width * this.documentEditor.zoomFactor);
+                        20 - (this.documentEditor.docxRenderer.viewer.clientArea.width * this.documentEditor.zoomFactor);
                 }
             } else if (this.documentEditor.layoutType === 'Pages') {
                 rulerZeroPoint = HelperMethods.convertPointToPixel(1584 - this.documentEditor.selectionModule.sectionFormat.leftMargin)
@@ -2044,7 +2041,7 @@ export class RulerHelper {
             } else if (documentEditor.layoutType === 'Continuous') {
                 if (this.position.paragraph.paragraphFormat.bidi) {
                     rulerZeroPoint = (documentEditor.hRuler.zeroPosition * documentEditor.zoomFactor) -
-                        20 - documentEditor.viewer.clientArea.width;
+                        20 - documentEditor.docxRenderer.viewer.clientArea.width;
                     finalValueTemp = rulerZeroPoint + paraStart + paraWidth;
                     indent.style.left = finalValueTemp + 'px';
                 } else {
@@ -2061,7 +2058,7 @@ export class RulerHelper {
             } else if (documentEditor.layoutType === 'Continuous') {
                 if (this.position.paragraph.paragraphFormat.bidi) {
                     rulerZeroPoint = (documentEditor.hRuler.zeroPosition * documentEditor.zoomFactor) -
-                        20 - documentEditor.viewer.clientArea.width;
+                        20 - documentEditor.docxRenderer.viewer.clientArea.width;
                     finalValueTemp = rulerZeroPoint + paraStart + paraWidth;
                     indent.style.left = finalValueTemp + 'px';
                 } else {
@@ -2083,7 +2080,7 @@ export class RulerHelper {
         } else if (documentEditor.layoutType === 'Continuous') {
             if (this.position.paragraph.paragraphFormat.bidi) {
                 rulerZeroPoint = (documentEditor.hRuler.zeroPosition * documentEditor.zoomFactor) -
-                    20 - documentEditor.viewer.clientArea.width;
+                    20 - documentEditor.docxRenderer.viewer.clientArea.width;
                 finalValueTemp = rulerZeroPoint + paraStart + paraWidth - (HelperMethods.convertPointToPixel(
                     firstLineIndent) * documentEditor.zoomFactor);
             } else {
@@ -2106,7 +2103,7 @@ export class RulerHelper {
         } else if (documentEditor.layoutType === 'Continuous') {
             if (this.position.paragraph.paragraphFormat.bidi) {
                 rulerZeroPoint = (documentEditor.hRuler.zeroPosition * documentEditor.zoomFactor) -
-                    20 - (documentEditor.viewer.clientArea.width * documentEditor.zoomFactor);
+                    20 - (documentEditor.docxRenderer.viewer.clientArea.width * documentEditor.zoomFactor);
                 finalValueTemp = rulerZeroPoint + paraStart;
                 indent.style.left = finalValueTemp + 'px';
             } else {
@@ -2339,7 +2336,6 @@ export class RulerHelper {
         //console.log('PixelValue: ', pixelValue);
         //console.log('PointsValue: ', range);
     }
-
 
     public renderIndents(documentEditor: DocumentEditor, isHorizontal: boolean, rulerSize: Size, rulerGeometry: Size, locale: L10n): void {
         this.hRuler = this.documentEditor.element.querySelector('#' + documentEditor.element.id + '_hRuler');
@@ -2574,7 +2570,6 @@ export class RulerHelper {
         }
         this.updateIndicatorLines(documentEditor);
     }
-
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     private removeTableMarkers(documentEditor: DocumentEditor, ruler: Ruler): void {
@@ -2830,7 +2825,7 @@ export class RulerHelper {
                 }
                 if (paraBidi || tableBidi) {
                     // const rulerMarginDivWidth = (rulerGeometry.width - 40);
-                    rulerObj.scrollLeft = ((ruler.zeroPosition - documentEditor.viewer.clientActiveArea.width)
+                    rulerObj.scrollLeft = ((ruler.zeroPosition - documentEditor.docxRenderer.viewer.clientActiveArea.width)
                         * documentEditor.zoomFactor) - 20;
                 } else {
                     // 20 is set approximately to the web layout.
@@ -2842,7 +2837,6 @@ export class RulerHelper {
                 documentEditor.selectionModule.end.paragraph.bodyWidget.sectionFormat.topMargin)) * documentEditor.zoomFactor;
         }
     }
-
 
     /**
      * updateRulerSpace method \
@@ -2861,7 +2855,6 @@ export class RulerHelper {
             this.rulerSpaceDiv.style.height = (isHorizontal ? ruler.thickness : (rulerGeometry.height + (ruler.segmentWidth * 2))) + 'px';
         }
     }
-
 
     /**
      * updateRulerDiv method \
@@ -2932,7 +2925,7 @@ export class RulerHelper {
         if (pageheight < containerHeight) {
             return pageheight;
         } else {
-            return containerHeight - documentEditor.documentHelper.pages[0].boundingRectangle.y;
+            return containerHeight - documentEditor.docxRenderer.pages[0].boundingRectangle.y;
         }
     }
 
@@ -3203,7 +3196,6 @@ export class RulerHelper {
             ruler.endMargin = documentEditor.selectionModule.end.paragraph.bodyWidget.sectionFormat.bottomMargin;
         }
     }
-
 
     public getTabJustification(dataNameValue: string): TabJustification {
         switch (dataNameValue) {

@@ -1,5 +1,6 @@
 // src/document-editor-container/helper/font-helper.ts
-import { DocumentEditor, HighlightColor } from '../../document-editor/index';
+import { DocumentEditor } from '../../document-editor/index';
+import { HighlightColor } from '@syncfusion/ej2-docx-renderer';
 import { L10n } from '@syncfusion/ej2-base';
 import { HighlightColorInfo } from './ribbon-interfaces';
 import { ItemModel } from '@syncfusion/ej2-splitbuttons';

@@ -26,8 +26,8 @@ export { BackgroundFill, DirectSlideBackground, DateTimeFormatType, HeaderFooter
     ResolvedSlideBackground, Slide, OFFICE_REL_ATTR_NS, PML_NS, ShapeType, ST_SLIDE_ID_MAX_EXCLUSIVE,
     ST_SLIDE_ID_MIN } from './core/presentation/index';
 export { AutoShapeType, DML_NS, DEFAULT_AUTO_SHAPE_BOUNDS, DEFAULT_TEXT_BOX_BOUNDS, DEFAULT_TEXT_BOX_NAME,
-    ST_DRAWING_ELEMENT_ID_MAX, Shape, PictureShape, ShapeNotFoundError, ShapeTextError, ShapeTreeCycleError, isAutoShapeType, AddShapeOptions, 
-    AddTextOptions, AddTextBoxOptions, AutoShapeTypeValue, BlipFill, ConnectorConnection, ConnectorEnds, CustomGeometry,
+    ST_DRAWING_ELEMENT_ID_MAX, Shape, ShapeNotFoundError, ShapeTextError, ShapeTreeCycleError, autoShapePrst, autoShapeTypeFromPrst, isAutoShapeType, AddShapeOptions, 
+    AddTextOptions, AddTextBoxOptions, AutoShapePrst, AutoShapeTypeValue, BlipFill, ConnectorConnection, ConnectorEnds, CustomGeometry,
     CustomGeometryCommand, CustomGeometryConnectionSite, CustomGeometryPath, CustomGeometryPoint,
     DirectFill, DirectGeometry, DirectLine, DirectLineFill, DirectTransform, EmuPoint, EmuSize, GeometryGuide, GeometryKind,
     GradientFill, GroupChildSpace, GroupFill, LineEnd, LineJoin, MissingFill, NoFill, PatternFill, PresetGeometry,

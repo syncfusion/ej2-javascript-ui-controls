@@ -1,35 +1,97 @@
 /* eslint-disable */
-import { WList } from '../list/list';
-import { WAbstractList } from '../list/abstract-list';
-import { WListLevel } from '../list/list-level';
-import { WTabStop, WParagraphFormat } from '../format/paragraph-format';
-import { WCellFormat, WTableFormat, WRowFormat, WStyle, WListFormat, WCharacterFormat, WColumnFormat, WSectionFormat } from '../format/index';
-import { WBorder, WBorders, WShading } from '../format/index';
-import { FontSchemeStruct, LayoutViewer } from '../index';
 import {
-    IWidget, LineWidget, ParagraphWidget, BlockContainer, BodyWidget, TextElementBox, Page, ElementBox, FieldElementBox, TableWidget,
-    TableRowWidget, TableCellWidget, ImageElementBox, HeaderFooterWidget, HeaderFooters, ContentControl,
-    ListTextElementBox, BookmarkElementBox, EditRangeStartElementBox, EditRangeEndElementBox,
-    ChartElementBox, ChartDataTable, ChartTitleArea, ChartDataFormat, ChartLayout, ChartArea, ChartLegend, ChartCategoryAxis,
-    CommentElementBox, CommentCharacterElementBox, TextFormField, CheckBoxFormField, DropDownFormField, ShapeElementBox,
-    ContentControlProperties, FootnoteElementBox, ShapeBase, BreakElementBox, FootnoteEndnoteMarkerElementBox,
-    FootNoteWidget,
-    GroupShapeElementBox
-} from '../viewer/page';
-import { BlockWidget } from '../viewer/page';
+    BlockContainer, BlockWidget, BodyWidget, BookmarkElementBox, BreakElementBox, ChartArea, ChartCategoryAxis,
+    ChartDataFormat, ChartDataTable, ChartElementBox, ChartLayout, ChartLegend, ChartTitleArea, CheckBoxFormField,
+    CommentCharacterElementBox, CommentElementBox, ContentControl, ContentControlProperties, DocxRenderer, DropDownFormField, EditRangeEndElementBox,
+    EditRangeStartElementBox, ElementBox, ElementInfo, FieldElementBox, FontSchemeStruct, FootNoteWidget, FootnoteElementBox,
+    FootnoteEndnoteMarkerElementBox, GroupShapeElementBox, HeaderFooterWidget, HeaderFooters, IWidget, ImageElementBox,
+    LineWidget, ListTextElementBox, MajorMinorFontScheme, Page, ParagraphWidget, ShapeBase, ShapeElementBox, TableCellWidget,
+    TableRowWidget, TableWidget, TextElementBox, TextFormField, Themes, WAbstractList, WBorder, WBorders, WCellFormat,
+    WCharacterFormat, WColumnFormat, WLevelOverride, WList, WListFormat, WListLevel, WParagraphFormat, WRowFormat, WSectionFormat,
+    WShading, WStyle, WTabStop, WTableFormat, abstractListIdProperty, abstractListsProperty, afterSpacingProperty,
+    afterWidthProperty, alignTablesRowByRowProperty, allCapsProperty, allowAutoFitProperty, allowBreakAcrossPagesProperty,
+    allowHyphensInBookmarkNamesProperty, allowOverlapProperty, allowSpaceOfSameStyleInTableProperty, alternativeTextProperty, appearanceProperty,
+    authorNameProperty, authorProperty, autoShapeTypeProperty, backgroundColorProperty, backgroundProperty, backwardProperty,
+    basedOnProperty, baselineAlignmentProperty, bdoProperty, beforeSpacingProperty, beforeWidthProperty, belowTextProperty,
+    bidiProperty, blocksProperty, boldBidiProperty, boldProperty, bookmarkTypeProperty, bordersProperty, bottomMarginProperty,
+    bottomProperty, breakClearTypeProperty, breakCodeProperty, categoryTypeProperty, categoryXNameProperty, cellContentControlProperty,
+    cellFormatProperty, cellSpacingProperty, cellWidthProperty, cellsProperty, characterFormatProperty, chartAreaProperty,
+    chartCategoryProperty, chartDataProperty, chartDataTableProperty, chartLegendProperty, chartPrimaryCategoryAxisProperty,
+    chartPrimaryValueAxisProperty, chartSeriesProperty, chartTitleAreaProperty, chartTitleProperty, chartTypeProperty, checkBoxProperty,
+    checkedProperty, checkedStateProperty, childShapeProperty, colorProperty, columnCountProperty, columnFirstProperty,
+    columnIndexProperty, columnLastProperty, columnSpanProperty, columnsProperty, commentCharacterTypeProperty, commentIdProperty,
+    commentsProperty, compatibilityModeProperty, complexScriptProperty, contentControlListItemsProperty,
+    contentControlPropertiesProperty, contextualSpacingProperty, continuationNoticeProperty, continuationSeparatorProperty, coordinateSize,
+    coordinateXOrigin, coordinateYOrigin, cryptAlgorithmClassProperty, cryptAlgorithmSidProperty, cryptAlgorithmTypeProperty,
+    cryptProviderTypeProperty, cryptSpinCountProperty, customDataProperty, customMarkerProperty, customXmlPartProperty, customXmlProperty,
+    dataFormatProperty, dataLabelProperty, dataPointsProperty, dateCalendarTypeProperty, dateDisplayFormatProperty,
+    dateDisplayLocaleProperty, dateProperty, dateStorageFormatProperty, defaultTabWidthProperty, defaultValueProperty, deletePositionProperty,
+    descriptionProperty, diagonalDownProperty, diagonalUpProperty, differentFirstPageProperty, differentOddAndEvenPagesProperty,
+    directionProperty, displayTextProperty, distanceBottomProperty, distanceLeftProperty, distanceRightProperty, distanceTopProperty,
+    doNotUseHTMLParagraphAutoSpacingProperty, doneProperty, dropDownItemsProperty, dropDownListProperty, editRangeIdProperty, editableRangeStartProperty,
+    enabledProperty, endStyleProperty, endnoteNumberFormatProperty, endnotesProperty, enforcementProperty, equalWidthProperty,
+    errorBarProperty, evenFooterProperty, evenHeaderProperty, extentXValue, extentYValue, fieldTypeProperty, fillFormatProperty,
+    fillProperty, fillTypeProperty, firstLineIndentProperty, firstPageFooterProperty, firstPageHeaderProperty,
+    firstSliceAngleProperty, followCharacterProperty, fontColorProperty, fontFamilyAsciiProperty, fontFamilyBidiProperty,
+    fontFamilyFarEastProperty, fontFamilyNonFarEastProperty, fontFamilyProperty, fontNameProperty, fontProperty, fontSchemeListProperty,
+    fontSchemeNameProperty, fontSchemeProperty, fontSizeBidiProperty, fontSizeProperty, fontSubstitutionTableProperty, fontTypefaceProperty,
+    footNoteNumberFormatProperty, footerDistanceProperty, footerProperty, footnoteTypeProperty, footnotesProperty, foreColorProperty,
+    foregroundColorProperty, formFieldDataProperty, formFieldShadingProperty, formatProperty, formattingProperty, forwardProperty,
+    gapWidthProperty, getImageHeightProperty, getImageWidthProperty, gridAfterProperty, gridAfterWidthProperty,
+    gridAfterWidthTypeProperty, gridBeforeProperty, gridBeforeWidthProperty, gridBeforeWidthTypeProperty, gridProperty, groupProperty,
+    hasBordersProperty, hasFieldEndProperty, hasHorizontalBorderProperty, hasImageReferenceProperty, hasMajorGridLinesProperty,
+    hasMinorGridLinesProperty, hasNoneStyleProperty, hasPlaceHolderTextProperty, hasVerticalBorderProperty, hashValueProperty,
+    headerDistanceProperty, headerProperty, headersFootersProperty, heightProperty, heightRelativePercentProperty, heightScaleProperty,
+    heightTypeProperty, helpTextProperty, highlightColorProperty, holeSizeProperty, horizontalAlignmentProperty, horizontalOriginProperty,
+    horizontalPositionAbsProperty, horizontalPositionProperty, horizontalProperty, horizontalRelativePercentProperty, horizontalRuleProperty,
+    idProperty, imageStringProperty, imagesProperty, initialEndNoteNumberProperty, initialFootNoteNumberProperty, initialProperty,
+    inlineFormatProperty, inlinesProperty, interceptProperty, is2007Shape, isAfterCellMarkProperty, isAfterParagraphMarkProperty,
+    isAfterRowMarkProperty, isAfterTableMarkProperty, isAutoMajorProperty, isBubbleSizeProperty, isCategoryNameProperty, isCheckedProperty,
+    isCompressedProperty, isCreatedUsingHtmlSpanTagProperty, isDefaultFillProperty, isDeleteRevisionProperty, isDisplayEquationProperty,
+    isDisplayRSquaredProperty, isHeaderProperty, isInlineImageProperty, isInsertRevisionProperty, isLeaderLinesProperty,
+    isLegalStyleNumberingProperty, isLegendKeyProperty, isMappedProperty, isMetaFileProperty, isPercentageProperty, isSeriesNameProperty,
+    isTemporaryProperty, isValueProperty, isWordMlProperty, italicBidiProperty, italicProperty, itemIDProperty, keepLinesTogetherProperty,
+    keepWithNextProperty, lastParagraphMarkCopiedProperty, layoutInCellProperty, layoutProperty, layoutXProperty, layoutYProperty,
+    leaderProperty, leftIndentProperty, leftMarginProperty, leftProperty, lengthProperty, levelNumberProperty, levelOverridesProperty,
+    levelsProperty, lineBetweenColumnsProperty, lineFormatProperty, lineFormatTypeProperty, lineFromXPosition, lineFromYPosition,
+    lineProperty, lineSpacingProperty, lineSpacingTypeProperty, lineStyleProperty, lineToXPosition, lineToYPosition,
+    lineWidthProperty, linkProperty, listFormatProperty, listIdProperty, listLevelNumberProperty, listLevelPatternProperty, listsProperty,
+    localeIdBidiProperty, localeIdFarEastProperty, localeIdProperty, lockAnchorProperty, lockContentControlProperty, lockContentsProperty,
+    majorFontSchemeProperty, majorTickMarkProperty, majorUnitProperty, markerColorProperty, markerSizeProperty, markerStyleProperty,
+    maxLengthProperty, maximumValueProperty, metaFileImageStringProperty, minimumValueProperty, minorFontSchemeProperty,
+    minorTickMarkProperty, multiLineProperty, nameProperty, nextProperty, nsidProperty, numberFormatProperty, numberOfColumnsProperty,
+    numberValueProperty, offsetXValue, offsetYValue, outlineLevelProperty, overlapProperty, overrideListLevelProperty, pageHeightProperty,
+    pageNumberStyleProperty, pageStartingNumberProperty, pageWidthProperty, panoseProperty, paraStyleNameProperty, paragraphFormatProperty,
+    patternProperty, plotAreaProperty, positionProperty, positioningProperty, preferredWidthProperty, preferredWidthTypeProperty,
+    prefixMappingProperty, propertiesProperty, protectionTypeProperty, replyCommentsProperty, restartIndexForEndnotesProperty,
+    restartIndexForFootnotesProperty, restartLevelProperty, restartPageNumberingProperty, revDateTimeProperty, revisionIdProperty, revisionIdsProperty,
+    revisionTypeProperty, revisionsProperty, rgbProperty, rightIndentProperty, rightMarginProperty, rightProperty, rowFormatProperty,
+    rowSpanProperty, rowsProperty, saltValueProperty, sectionFormatProperty, sectionsProperty, selectedIndexProperty, separatorProperty,
+    seriesFormatProperty, seriesNameProperty, shadingProperty, shadowProperty, shapeIdProperty, showSeriesKeysProperty, sizeProperty,
+    sizeTypeProperty, spaceAfterAutoProperty, spaceBeforeAutoProperty, spaceProperty, startAtProperty, statusTextProperty,
+    storeItemIdProperty, strikethroughProperty, styleNameProperty, stylesProperty, symbolCodeProperty, symbolFontNameProperty,
+    tabJustificationProperty, tabLeaderProperty, tableAlignmentProperty, tableFormatProperty, tabsProperty, tagProperty, textAlignmentProperty,
+    textFrameProperty, textInputProperty, textProperty, textVerticalAlignmentProperty, textWrappingStyleProperty,
+    textWrappingTypeProperty, textureProperty, themeFontLanguagesProperty, themesProperty, tickLabelPositionProperty, titleProperty,
+    topMarginProperty, topProperty, trackChangesProperty, trendLinesProperty, typeProperty, typefaceProperty, uncheckedStateProperty,
+    underlineProperty, userProperty, valueProperty, verticalAlignmentProperty, verticalOriginProperty, verticalPositionProperty,
+    verticalProperty, verticalRelativePercentProperty, verticallyMergedCellsKeepWithNext, visibleProperty, weightProperty,
+    widowControlProperty, widthProperty, widthRelativePercentProperty, widthScaleProperty, wrapTextAroundProperty, xPathProperty,
+    xmlMappingProperty, xmlProperty, yValueProperty, zOrderPositionProperty, RevisionBase
+} from '@syncfusion/ej2-docx-renderer';
+
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { ElementInfo, HelperMethods } from '../editor/editor-helper';
+
 import { StreamWriter } from '@syncfusion/ej2-file-utils';
 import { TextPosition } from '../selection';
 import { DocumentHelper } from '../viewer';
-import { WLevelOverride } from '../list';
+
 import { DocumentEditor } from '../../document-editor';
 import { Revision } from '../track-changes/track-changes';
-import { Themes } from '../themes/themes';
-import { MajorMinorFontScheme } from '../themes/major-minor-font-scheme';
+
 import { ZipArchive, ZipArchiveItem } from '@syncfusion/ej2-compression';
-import { AutoShapeType, CellVerticalAlignment, CheckBoxSizeType, CompatibilityMode, ContentControlType, FillType, FollowCharacterType, FootEndNoteNumberFormat, FootnoteRestartIndex, FootnoteType, HeightType, HorizontalAlignment, HorizontalOrigin, LineDashing, LineFormatType, LineSpacingType, LineStyle, ListLevelPattern, OutlineLevel, ProtectionType, RevisionType, StyleType, TabJustification, TabLeader, TableAlignment, TextAlignment, TextFormFieldType, TextureStyle, TextWrappingStyle, TextWrappingType, VerticalAlignment, VerticalOrigin, WidthType } from '../../base/types';
-import { sectionsProperty, imagesProperty, fontSubstitutionTableProperty, paraStyleNameProperty, characterFormatProperty, paragraphFormatProperty, listsProperty, abstractListsProperty, backgroundProperty, stylesProperty, commentsProperty, revisionsProperty, customXmlProperty, defaultTabWidthProperty, formattingProperty, trackChangesProperty, protectionTypeProperty, enforcementProperty, hashValueProperty, saltValueProperty, cryptProviderTypeProperty, cryptAlgorithmClassProperty, cryptAlgorithmTypeProperty, cryptAlgorithmSidProperty, cryptSpinCountProperty, doNotUseHTMLParagraphAutoSpacingProperty, alignTablesRowByRowProperty, formFieldShadingProperty, lastParagraphMarkCopiedProperty, footnotesProperty, endnotesProperty, compatibilityModeProperty, themeFontLanguagesProperty, themesProperty, nameProperty, basedOnProperty, nextProperty, linkProperty, localeIdProperty, localeIdFarEastProperty, localeIdBidiProperty, boldProperty, italicProperty, underlineProperty, baselineAlignmentProperty, strikethroughProperty, highlightColorProperty, fontSizeProperty, fontColorProperty, fontFamilyProperty, styleNameProperty, bidiProperty, bdoProperty, fontSizeBidiProperty, fontFamilyBidiProperty, boldBidiProperty, italicBidiProperty, allCapsProperty, complexScriptProperty, fontFamilyAsciiProperty, fontFamilyFarEastProperty, fontFamilyNonFarEastProperty, revisionIdsProperty, listIdProperty, listLevelNumberProperty, leftIndentProperty, rightIndentProperty, firstLineIndentProperty, textAlignmentProperty, afterSpacingProperty, beforeSpacingProperty, spaceAfterAutoProperty, spaceBeforeAutoProperty, lineSpacingProperty, lineSpacingTypeProperty, listFormatProperty, keepWithNextProperty, widowControlProperty, keepLinesTogetherProperty, outlineLevelProperty, contextualSpacingProperty, bordersProperty, tabsProperty, headerDistanceProperty, footerDistanceProperty, differentFirstPageProperty, differentOddAndEvenPagesProperty, pageWidthProperty, pageHeightProperty, leftMarginProperty, rightMarginProperty, topMarginProperty, bottomMarginProperty, restartPageNumberingProperty, pageStartingNumberProperty, endnoteNumberFormatProperty, footNoteNumberFormatProperty, restartIndexForFootnotesProperty, restartIndexForEndnotesProperty, initialFootNoteNumberProperty, initialEndNoteNumberProperty, pageNumberStyleProperty, columnsProperty, numberOfColumnsProperty, equalWidthProperty, lineBetweenColumnsProperty, breakCodeProperty, cellWidthProperty, columnSpanProperty, rowSpanProperty, verticalAlignmentProperty, verticallyMergedCellsKeepWithNext, verticallyMergedCellsLeftMarginProperty, verticallyMergedCellsRightMarginProperty, verticallyMergedCellsTopMarginProperty, verticallyMergedCellsBottomMarginProperty, allowBreakAcrossPagesProperty, isHeaderProperty, heightTypeProperty, beforeWidthProperty, afterWidthProperty, gridBeforeProperty, gridBeforeWidthProperty, gridBeforeWidthTypeProperty, gridAfterProperty, gridAfterWidthProperty, gridAfterWidthTypeProperty, allowAutoFitProperty, cellSpacingProperty, shadingProperty, tableAlignmentProperty, preferredWidthProperty, preferredWidthTypeProperty, horizontalPositionAbsProperty, textureProperty, backgroundColorProperty, foregroundColorProperty, shadowProperty, hasNoneStyleProperty, verticalProperty, horizontalProperty, diagonalUpProperty, diagonalDownProperty, lineStyleProperty, lineWidthProperty, layoutProperty, dataFormatProperty, yValueProperty, chartDataProperty, categoryXNameProperty, lineProperty, foreColorProperty, patternProperty, layoutXProperty, layoutYProperty, directionProperty, endStyleProperty, numberValueProperty, markerStyleProperty, markerColorProperty, markerSizeProperty, forwardProperty, backwardProperty, interceptProperty, isDisplayRSquaredProperty, isDisplayEquationProperty, seriesNameProperty, dataLabelProperty, errorBarProperty, seriesFormatProperty, trendLinesProperty, dataPointsProperty, firstSliceAngleProperty, holeSizeProperty, isLegendKeyProperty, isBubbleSizeProperty, isCategoryNameProperty, isSeriesNameProperty, isValueProperty, isPercentageProperty, isLeaderLinesProperty, showSeriesKeysProperty, hasHorizontalBorderProperty, hasVerticalBorderProperty, hasBordersProperty, categoryTypeProperty, chartCategoryProperty, chartSeriesProperty, chartAreaProperty, chartTitleAreaProperty, plotAreaProperty, chartLegendProperty, chartPrimaryCategoryAxisProperty, chartPrimaryValueAxisProperty, chartTitleProperty, chartTypeProperty, gapWidthProperty, overlapProperty, chartDataTableProperty, textProperty, shapeIdProperty, alternativeTextProperty, visibleProperty, widthProperty, heightProperty, widthScaleProperty, heightScaleProperty, lineFormatProperty, fillFormatProperty, textWrappingStyleProperty, textWrappingTypeProperty, verticalRelativePercentProperty, horizontalRelativePercentProperty, heightRelativePercentProperty, widthRelativePercentProperty, zOrderPositionProperty, layoutInCellProperty, lockAnchorProperty, autoShapeTypeProperty, textFrameProperty, colorProperty, fillProperty, textVerticalAlignmentProperty, imageStringProperty, metaFileImageStringProperty, lengthProperty, isInlineImageProperty, isMetaFileProperty, topProperty, bottomProperty, rightProperty, leftProperty, getImageHeightProperty, getImageWidthProperty, hasFieldEndProperty, formFieldDataProperty, fieldTypeProperty, enabledProperty, helpTextProperty, statusTextProperty, textInputProperty, checkBoxProperty, dropDownListProperty, maxLengthProperty, defaultValueProperty, formatProperty, sizeTypeProperty, sizeProperty, checkedProperty, dropDownItemsProperty, selectedIndexProperty, commentIdProperty, commentCharacterTypeProperty, authorProperty, initialProperty, dateProperty, doneProperty, replyCommentsProperty, revisionTypeProperty, revisionIdProperty, itemIDProperty, xmlProperty, footnoteTypeProperty, symbolCodeProperty, symbolFontNameProperty, customMarkerProperty, inlinesProperty, contentControlPropertiesProperty, lockContentControlProperty, lockContentsProperty, tagProperty, titleProperty, hasPlaceHolderTextProperty, multiLineProperty, isTemporaryProperty, dateCalendarTypeProperty, dateStorageFormatProperty, dateDisplayLocaleProperty, dateDisplayFormatProperty, isCheckedProperty, uncheckedStateProperty, checkedStateProperty, contentControlListItemsProperty, xmlMappingProperty, fontProperty, valueProperty, displayTextProperty, isMappedProperty, isWordMlProperty, prefixMappingProperty, xPathProperty, storeItemIdProperty, customXmlPartProperty, idProperty, cellFormatProperty, rowFormatProperty, cellsProperty, rowsProperty, descriptionProperty, wrapTextAroundProperty, positioningProperty, tableFormatProperty, allowOverlapProperty, distanceTopProperty, distanceRightProperty, distanceLeftProperty, distanceBottomProperty, verticalOriginProperty, verticalPositionProperty, horizontalOriginProperty, horizontalAlignmentProperty, horizontalPositionProperty, blocksProperty, headerProperty, footerProperty, evenHeaderProperty, evenFooterProperty, firstPageHeaderProperty, firstPageFooterProperty, headersFootersProperty, sectionFormatProperty, listLevelPatternProperty, followCharacterProperty, startAtProperty, restartLevelProperty, levelNumberProperty, numberFormatProperty, abstractListIdProperty, levelsProperty, overrideListLevelProperty, levelOverridesProperty, separatorProperty, continuationSeparatorProperty, continuationNoticeProperty, bookmarkTypeProperty, propertiesProperty, tabJustificationProperty, positionProperty, deletePositionProperty, leaderProperty, tabLeaderProperty, editRangeIdProperty, columnFirstProperty, columnLastProperty, userProperty, groupProperty, editableRangeStartProperty, spaceProperty, fontSchemeProperty, fontSchemeNameProperty, majorFontSchemeProperty, minorFontSchemeProperty, fontSchemeListProperty, fontTypefaceProperty, typefaceProperty, panoseProperty, typeProperty, majorUnitProperty, maximumValueProperty, minimumValueProperty, hasMajorGridLinesProperty, hasMinorGridLinesProperty, majorTickMarkProperty, minorTickMarkProperty, tickLabelPositionProperty, rgbProperty, appearanceProperty, lineFormatTypeProperty, allowSpaceOfSameStyleInTableProperty, weightProperty, inlineFormatProperty, fontNameProperty, isCompressedProperty, columnIndexProperty, columnCountProperty, gridProperty, isAfterParagraphMarkProperty, isAfterCellMarkProperty, isAfterRowMarkProperty, isAfterTableMarkProperty, belowTextProperty, breakClearTypeProperty, nsidProperty, isLegalStyleNumberingProperty, horizontalRuleProperty, isCreatedUsingHtmlSpanTagProperty, isAutoMajorProperty, childShapeProperty, offsetXValue, offsetYValue, extentXValue, extentYValue, customDataProperty, hasImageReferenceProperty, allowHyphensInBookmarkNamesProperty, coordinateXOrigin, coordinateYOrigin, fillTypeProperty, isDefaultFillProperty, is2007Shape, coordinateSize, lineFromXPosition, lineFromYPosition, lineToXPosition, lineToYPosition, isInsertRevisionProperty, isDeleteRevisionProperty, authorNameProperty, revDateTimeProperty, cellContentControlProperty } from '../../index';
+import { AutoShapeType, CellVerticalAlignment, CheckBoxSizeType, CompatibilityMode, ContentControlType, FillType, FollowCharacterType, ListNumberAlignment, FootEndNoteNumberFormat, FootnoteRestartIndex, FootnoteType, HeightType, HelperMethods, HorizontalAlignment, HorizontalOrigin, LineDashing, LineFormatType, LineSpacingType, LineStyle, ListLevelPattern, OutlineLevel, ProtectionType, RevisionType, StyleType, TabJustification, TabLeader, TableAlignment, TextAlignment, TextFormFieldType, TextureStyle, TextWrappingStyle, TextWrappingType, VerticalAlignment, VerticalOrigin, WidthType } from '../../index';
+import {  numberAlignmentProperty, verticallyMergedCellsLeftMarginProperty, verticallyMergedCellsRightMarginProperty, verticallyMergedCellsTopMarginProperty, verticallyMergedCellsBottomMarginProperty } from '../../index';
 import { FieldSettingsModel } from '@syncfusion/ej2-navigations';
 /**
  * Exports the document to Sfdt format.
@@ -100,12 +162,20 @@ export class SfdtExport {
     /**
      * @private
      */
-    public copyWithTrackChange: boolean = false;
+    public get copyWithTrackChange(): boolean {
+        return this.docxRenderer ? this.docxRenderer.copyWithTrackChange : false;
+    }
+    public set copyWithTrackChange(value: boolean) {
+        if (this.docxRenderer) {
+            this.docxRenderer.copyWithTrackChange = value;
+        }
+    }
+
     public constructor(documentHelper: DocumentHelper) {
         this.documentHelper = documentHelper;
     }
-    private get viewer(): LayoutViewer {
-        return this.documentHelper.owner.viewer;
+    private get docxRenderer(): DocxRenderer {
+        return this.owner && this.owner.docxRenderer;
     }
     private get owner(): DocumentEditor {
         return this.documentHelper.owner;
@@ -174,10 +244,10 @@ export class SfdtExport {
     }
     private updateEditRangeId(): void {
         let index: number = -1;
-        for (let i: number = 0; i < this.documentHelper.editRanges.keys.length; i++) {
-            const keys: string[] = this.documentHelper.editRanges.keys;
+        for (let i: number = 0; i < this.docxRenderer.editRanges.keys.length; i++) {
+            const keys: string[] = this.docxRenderer.editRanges.keys;
             for (let j: number = 0; j < keys[i].length; j++) {
-                const editRangeStart: EditRangeStartElementBox[] = this.documentHelper.editRanges.get(keys[i]);
+                const editRangeStart: EditRangeStartElementBox[] = this.docxRenderer.editRanges.get(keys[i]);
                 for (let z: number = 0; z < editRangeStart.length; z++) {
                     index++;
                     editRangeStart[z].editRangeId = index;
@@ -360,14 +430,14 @@ export class SfdtExport {
             }
         } else {
             this.isExport = true;
-            if (this.documentHelper.pages.length > 0) {
-                let page: Page = this.documentHelper.pages[0];
+            if (this.docxRenderer.pages.length > 0) {
+                let page: Page = this.docxRenderer.pages[0];
                 this.writePage(page, false);
             } else {
                 this.serializeMinimal();
             }
         }
-        this.document[backgroundProperty[this.keywordIndex]]={[colorProperty[this.keywordIndex]]:this.documentHelper.backgroundColor};
+        this.document[backgroundProperty[this.keywordIndex]]={[colorProperty[this.keywordIndex]]:this.docxRenderer.backgroundColor};
         this.writeStyles(this.documentHelper);
         this.writeLists(this.documentHelper);
         this.writeComments(this.documentHelper);
@@ -381,7 +451,7 @@ export class SfdtExport {
         return doc;
     }
     private isContentControlInSelection(paragraph: ParagraphWidget): boolean {
-        const contentControls: ContentControl[] = this.owner.documentHelper.contentControlCollection;
+        const contentControls: ContentControl[] = this.owner.documentHelper.owner.docxRenderer.contentControlCollection;
         if (isNullOrUndefined(contentControls) || contentControls.length === 0) {
             return false;
         }
@@ -438,35 +508,35 @@ export class SfdtExport {
         this.document.optimizeSfdt = this.owner.documentEditorSettings.optimizeSfdt;
         this.document[allowHyphensInBookmarkNamesProperty[this.keywordIndex]] = this.owner.documentEditorSettings.allowHyphensInBookmarkNames;
         this.document[sectionsProperty[this.keywordIndex]] = [];
-        this.document[characterFormatProperty[this.keywordIndex]] = this.writeCharacterFormat(this.documentHelper.characterFormat, this.keywordIndex);
-        this.document[paragraphFormatProperty[this.keywordIndex]] = this.writeParagraphFormat(this.documentHelper.paragraphFormat, this.keywordIndex);
-        if (!isNullOrUndefined(this.documentHelper.fontSubstitutionTable)) {
+        this.document[characterFormatProperty[this.keywordIndex]] = this.writeCharacterFormat(this.docxRenderer.characterFormat, this.keywordIndex);
+        this.document[paragraphFormatProperty[this.keywordIndex]] = this.writeParagraphFormat(this.docxRenderer.paragraphFormat, this.keywordIndex);
+        if (!isNullOrUndefined(this.docxRenderer.fontSubstitutionTable)) {
             this.document[fontSubstitutionTableProperty[this.keywordIndex]] = this.writeFontSubsitutionTable(this.documentHelper);
         }
-        this.document[themeFontLanguagesProperty[this.keywordIndex]] = this.writeCharacterFormat(this.documentHelper.themeFontLanguage, this.keywordIndex);
-        this.document[defaultTabWidthProperty[this.keywordIndex]] = this.documentHelper.defaultTabWidth;
+        this.document[themeFontLanguagesProperty[this.keywordIndex]] = this.writeCharacterFormat(this.docxRenderer.themeFontLanguage, this.keywordIndex);
+        this.document[defaultTabWidthProperty[this.keywordIndex]] = this.docxRenderer.defaultTabWidth;
         this.document[trackChangesProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.owner.enableTrackChanges, this.keywordIndex);
-        this.document[enforcementProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.documentHelper.isDocumentProtected, this.keywordIndex);
-        this.document[hashValueProperty[this.keywordIndex]] = this.documentHelper.hashValue;
-        this.document[saltValueProperty[this.keywordIndex]] = this.documentHelper.saltValue;
-        this.document[cryptAlgorithmSidProperty[this.keywordIndex]] = this.documentHelper.cryptAlgorithmSid;
-        this.document[cryptAlgorithmTypeProperty[this.keywordIndex]] = this.documentHelper.cryptAlgorithmType;
-        this.document[cryptAlgorithmClassProperty[this.keywordIndex]] = this.documentHelper.cryptAlgorithmClass;
-        this.document[formattingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.documentHelper.restrictFormatting, this.keywordIndex);
-        this.document[protectionTypeProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getProtectionTypeEnumValue(this.documentHelper.protectionType) : this.documentHelper.protectionType;
-        this.document[doNotUseHTMLParagraphAutoSpacingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.documentHelper.dontUseHtmlParagraphAutoSpacing, this.keywordIndex);
-        this.document[formFieldShadingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.documentHelper.owner.documentEditorSettings.formFieldSettings.applyShading, this.keywordIndex);
-        this.document[compatibilityModeProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getCompatibilityModeEnumValue(this.documentHelper.compatibilityMode) : this.documentHelper.compatibilityMode;
-        this.document[allowSpaceOfSameStyleInTableProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.documentHelper.allowSpaceOfSameStyleInTable, this.keywordIndex);
-        if (this.documentHelper.hasThemes) {
-            this.document[themesProperty[this.keywordIndex]] = this.writeThemes(this.documentHelper.themes);
+        this.document[enforcementProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.docxRenderer.isDocumentProtected, this.keywordIndex);
+        this.document[hashValueProperty[this.keywordIndex]] = this.docxRenderer.hashValue;
+        this.document[saltValueProperty[this.keywordIndex]] = this.docxRenderer.saltValue;
+        this.document[cryptAlgorithmSidProperty[this.keywordIndex]] = this.docxRenderer.cryptAlgorithmSid;
+        this.document[cryptAlgorithmTypeProperty[this.keywordIndex]] = this.docxRenderer.cryptAlgorithmType;
+        this.document[cryptAlgorithmClassProperty[this.keywordIndex]] = this.docxRenderer.cryptAlgorithmClass;
+        this.document[formattingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.docxRenderer.restrictFormatting, this.keywordIndex);
+        this.document[protectionTypeProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getProtectionTypeEnumValue(this.docxRenderer.protectionType) : this.docxRenderer.protectionType;
+        this.document[doNotUseHTMLParagraphAutoSpacingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.docxRenderer.dontUseHtmlParagraphAutoSpacing, this.keywordIndex);
+        this.document[formFieldShadingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.owner.documentEditorSettings.formFieldSettings.applyShading, this.keywordIndex);
+        this.document[compatibilityModeProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getCompatibilityModeEnumValue(this.docxRenderer.compatibilityMode) : this.docxRenderer.compatibilityMode;
+        this.document[allowSpaceOfSameStyleInTableProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(this.docxRenderer.allowSpaceOfSameStyleInTable, this.keywordIndex);
+        if (this.docxRenderer.hasThemes) {
+            this.document[themesProperty[this.keywordIndex]] = this.writeThemes(this.docxRenderer.themes);
         }
     }
     private writeFontSubsitutionTable(documentHelper: DocumentHelper): any {
         let fontSubstitutionTable: any = {};
-        for (let i: number = 0; i < documentHelper.fontSubstitutionTable.length; i++) {    
-            let key: string = documentHelper.fontSubstitutionTable.keys[i];
-            fontSubstitutionTable[key] = this.documentHelper.fontSubstitutionTable.get(key);
+        for (let i: number = 0; i < this.docxRenderer.fontSubstitutionTable.length; i++) {    
+            let key: string = this.docxRenderer.fontSubstitutionTable.keys[i];
+            fontSubstitutionTable[key] = this.docxRenderer.fontSubstitutionTable.get(key);
         }
         return fontSubstitutionTable;
     }
@@ -490,7 +560,7 @@ export class SfdtExport {
         }
         let section: any = this.createSection(bodyWidget);
         this.document[sectionsProperty[this.keywordIndex]].push(section);
-        this.writeHeaderFooters(this.documentHelper.headersFooters[bodyWidget.index], section);
+        this.writeHeaderFooters(this.docxRenderer.headersFooters[bodyWidget.index], section);
         let firstBlock: BlockWidget = bodyWidget.childWidgets[index] as BlockWidget;
         if (isNullOrUndefined(firstBlock) && bodyWidget.nextRenderedWidget) {
             firstBlock = bodyWidget.nextRenderedWidget.childWidgets[index] as BlockWidget;
@@ -1289,7 +1359,7 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
                 if (!this.isExport && this.owner.enableTrackChanges && !this.isPartialExport) {
                     this.copyWithTrackChange = true;
                     for (let x: number = 0; x < element.revisionLength; x++) {
-                        let revision: Revision = element.getRevision(x);
+                        let revision: Revision = element.getRevision(x) as Revision;
                         if (this.selectedRevisionId.indexOf(revision.revisionID) === -1) {
                             this.selectedRevisionId.push(revision.revisionID);
                         }
@@ -2008,7 +2078,7 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
             isParaSelected = true;
         }
         paragraph[paragraphFormatProperty[this.keywordIndex]] = this.writeParagraphFormat(isParaSelected ? paragraphWidget.paragraphFormat : new WParagraphFormat(paragraphWidget), this.keywordIndex);
-        paragraph[characterFormatProperty[this.keywordIndex]] = this.writeCharacterFormat(isParaSelected ? paragraphWidget.characterFormat : new WCharacterFormat(paragraphWidget, this.documentHelper.owner), this.keywordIndex);
+        paragraph[characterFormatProperty[this.keywordIndex]] = this.writeCharacterFormat(isParaSelected ? paragraphWidget.characterFormat : new WCharacterFormat(paragraphWidget, this.documentHelper.owner.docxRenderer), this.keywordIndex);
         paragraph[inlinesProperty[this.keywordIndex]] = [];
         return paragraph;
     }
@@ -2374,7 +2444,7 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
         rowFormat[verticallyMergedCellsTopMarginProperty[keyIndex]] = wRowFormat.hasValue('verticallyMergedCellsTopMargin') ? wRowFormat.verticallyMergedCellsTopMargin : undefined;
         rowFormat[verticallyMergedCellsBottomMarginProperty[keyIndex]] = wRowFormat.hasValue('verticallyMergedCellsBottomMargin') ? wRowFormat.verticallyMergedCellsBottomMargin : undefined;
     }
-    private writeRowRevisions(wrevisions: Revision, revisionIds: any): any {
+    private writeRowRevisions(wrevisions: RevisionBase, revisionIds: any): any {
         if (this.selectedRevisionId.indexOf(wrevisions.revisionID) === -1) {
             this.selectedRevisionId.push(wrevisions.revisionID);
         }
@@ -2407,57 +2477,57 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
     }
     private footnotes(documentHelper: DocumentHelper): void {
         this.isWriteEndFootNote = true;
-        for (let i: number = 0; i < documentHelper.footnotes.separator.length; i++) {
+        for (let i: number = 0; i < documentHelper.owner.docxRenderer.footnotes.separator.length; i++) {
             this.seprators(documentHelper);
         }
         this.isWriteEndFootNote = false;
     }
     private seprators(documentHelper: any): any {
-        if (documentHelper.footnotes.separator.length > 0) {
+        if (documentHelper.owner.docxRenderer.footnotes.separator.length > 0) {
             this.document[footnotesProperty[this.keywordIndex]] = {};
             this.document[footnotesProperty[this.keywordIndex]][separatorProperty[this.keywordIndex]] = [];
-            for (let i: number = 0; i < documentHelper.footnotes.separator.length; i++) {
-                this.writeBlock(documentHelper.footnotes.separator[i], 0, this.document[footnotesProperty[this.keywordIndex]][separatorProperty[this.keywordIndex]]);
+            for (let i: number = 0; i < documentHelper.owner.docxRenderer.footnotes.separator.length; i++) {
+                this.writeBlock(documentHelper.owner.docxRenderer.footnotes.separator[i], 0, this.document[footnotesProperty[this.keywordIndex]][separatorProperty[this.keywordIndex]]);
             }
         }
-        if (documentHelper.footnotes.continuationSeparator.length > 0) {
+        if (documentHelper.owner.docxRenderer.footnotes.continuationSeparator.length > 0) {
             this.document[footnotesProperty[this.keywordIndex]][continuationSeparatorProperty[this.keywordIndex]] = [];
-            for (let i: number = 0; i < documentHelper.footnotes.continuationSeparator.length; i++) {
-                this.writeBlock(documentHelper.footnotes.continuationSeparator[i], 0, this.document[footnotesProperty[this.keywordIndex]][continuationSeparatorProperty[this.keywordIndex]]);
+            for (let i: number = 0; i < documentHelper.owner.docxRenderer.footnotes.continuationSeparator.length; i++) {
+                this.writeBlock(documentHelper.owner.docxRenderer.footnotes.continuationSeparator[i], 0, this.document[footnotesProperty[this.keywordIndex]][continuationSeparatorProperty[this.keywordIndex]]);
             }
         }
-        if (documentHelper.footnotes.continuationNotice.length > 0) {
+        if (documentHelper.owner.docxRenderer.footnotes.continuationNotice.length > 0) {
             this.document[footnotesProperty[this.keywordIndex]][continuationNoticeProperty[this.keywordIndex]] = [];
-            for (let i: number = 0; i < documentHelper.footnotes.continuationNotice.length; i++) {
-                this.writeBlock(documentHelper.footnotes.continuationNotice[i], 0, this.document[footnotesProperty[this.keywordIndex]][continuationNoticeProperty[this.keywordIndex]]);
+            for (let i: number = 0; i < documentHelper.owner.docxRenderer.footnotes.continuationNotice.length; i++) {
+                this.writeBlock(documentHelper.owner.docxRenderer.footnotes.continuationNotice[i], 0, this.document[footnotesProperty[this.keywordIndex]][continuationNoticeProperty[this.keywordIndex]]);
             }
         }
     }
     private endnotes(documentHelper: DocumentHelper): void {
         this.isWriteEndFootNote = true;
-        for (let i: number = 0; i < this.documentHelper.endnotes.separator.length; i++) {
+        for (let i: number = 0; i < this.docxRenderer.endnotes.separator.length; i++) {
             this.endnoteSeparator(documentHelper);
         }
         this.isWriteEndFootNote = false;
     }
     private endnoteSeparator(documentHelper: DocumentHelper): void {
-        if (documentHelper.endnotes.separator.length > 0) {
+        if (documentHelper.owner.docxRenderer.endnotes.separator.length > 0) {
             this.document[endnotesProperty[this.keywordIndex]] = {};
             this.document[endnotesProperty[this.keywordIndex]][separatorProperty[this.keywordIndex]] = [];
-            for (let i: number = 0; i < documentHelper.endnotes.separator.length; i++) {
-                this.writeBlock(documentHelper.endnotes.separator[i], 0, this.document[endnotesProperty[this.keywordIndex]][separatorProperty[this.keywordIndex]]);
+            for (let i: number = 0; i < documentHelper.owner.docxRenderer.endnotes.separator.length; i++) {
+                this.writeBlock(documentHelper.owner.docxRenderer.endnotes.separator[i], 0, this.document[endnotesProperty[this.keywordIndex]][separatorProperty[this.keywordIndex]]);
             }
         }
-        if (documentHelper.endnotes.continuationSeparator.length > 0) {
+        if (documentHelper.owner.docxRenderer.endnotes.continuationSeparator.length > 0) {
             this.document[endnotesProperty[this.keywordIndex]][continuationSeparatorProperty[this.keywordIndex]] = [];
-            for (let i: number = 0; i < documentHelper.endnotes.continuationSeparator.length; i++) {
-                this.writeBlock(documentHelper.endnotes.continuationSeparator[i], 0, this.document[endnotesProperty[this.keywordIndex]][continuationSeparatorProperty[this.keywordIndex]]);
+            for (let i: number = 0; i < documentHelper.owner.docxRenderer.endnotes.continuationSeparator.length; i++) {
+                this.writeBlock(documentHelper.owner.docxRenderer.endnotes.continuationSeparator[i], 0, this.document[endnotesProperty[this.keywordIndex]][continuationSeparatorProperty[this.keywordIndex]]);
             }
         }
-        if (documentHelper.endnotes.continuationNotice.length > 0) {
+        if (documentHelper.owner.docxRenderer.endnotes.continuationNotice.length > 0) {
             this.document[endnotesProperty[this.keywordIndex]][continuationNoticeProperty[this.keywordIndex]] = [];
-            for (let i: number = 0; i < documentHelper.endnotes.continuationNotice.length; i++) {
-                this.writeBlock(documentHelper.endnotes.continuationNotice[i], 0, this.document[endnotesProperty[this.keywordIndex]][continuationNoticeProperty[this.keywordIndex]]);
+            for (let i: number = 0; i < documentHelper.owner.docxRenderer.endnotes.continuationNotice.length; i++) {
+                this.writeBlock(documentHelper.owner.docxRenderer.endnotes.continuationNotice[i], 0, this.document[endnotesProperty[this.keywordIndex]][continuationNoticeProperty[this.keywordIndex]]);
             }
         }
     }
@@ -2517,22 +2587,22 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
     }
     public writeComments(documentHelper: DocumentHelper): void {
         this.document[commentsProperty[this.keywordIndex]] = [];
-        for (let i: number = 0; i < documentHelper.comments.length; i++) {
-            if ((this.documentHelper.comments[i].isPosted || this.documentHelper.comments[i].isReply) && (this.isExport ||
-                (!this.isExport && this.selectedCommentsId.indexOf(this.documentHelper.comments[i].commentId) !== -1))) {
+        for (let i: number = 0; i < documentHelper.owner.docxRenderer.comments.length; i++) {
+            if ((this.docxRenderer.comments[i].isPosted || this.docxRenderer.comments[i].isReply) && (this.isExport ||
+                (!this.isExport && this.selectedCommentsId.indexOf(this.docxRenderer.comments[i].commentId) !== -1))) {
             // if (this.isExport ||
-            //     (!this.isExport && this.selectedCommentsId.indexOf(this.documentHelper.comments[i].commentId) !== -1)) {
-                this.document[commentsProperty[this.keywordIndex]].push(this.writeComment(this.documentHelper.comments[i]));
+            //     (!this.isExport && this.selectedCommentsId.indexOf(this.layouter.comments[i].commentId) !== -1)) {
+                this.document[commentsProperty[this.keywordIndex]].push(this.writeComment(this.docxRenderer.comments[i]));
             }
         }
     }
     public writeCustomXml(documentHelper: DocumentHelper): void {
         this.document[customXmlProperty[this.keywordIndex]] = [];
-        for (let i: number = 0; i < documentHelper.customXmlData.length; i++) {
+        for (let i: number = 0; i < documentHelper.owner.docxRenderer.customXmlData.length; i++) {
             let customXml: any = {};
-            let key: string = documentHelper.customXmlData.keys[i];
+            let key: string = documentHelper.owner.docxRenderer.customXmlData.keys[i];
             customXml[itemIDProperty[this.keywordIndex]] = key;
-            let xmlValue: string = this.documentHelper.customXmlData.get(key);
+            let xmlValue: string = this.docxRenderer.customXmlData.get(key);
             customXml[xmlProperty[this.keywordIndex]] = xmlValue;
             this.document[customXmlProperty[this.keywordIndex]].push(customXml);
         }
@@ -2542,7 +2612,7 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
         for (let i = 0; i < this.images.length; i++) {
             let image: ImageElementBox = this.images[i];
             let key: number = parseInt(image.imageString, 10);
-            let base64ImageString: string[] = documentHelper.images.get(key).slice();
+            let base64ImageString: string[] = documentHelper.owner.docxRenderer.images.get(key).slice();
             if (!isNullOrUndefined(image.hasImageReference) && !image.hasImageReference) {
                 let urlImage: string[] = [];
                 for (let j: number = 0; j < base64ImageString.length; j++) {
@@ -2575,8 +2645,8 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
     private writeLists(documentHelper: DocumentHelper): void {
         let abstractLists: number[] = [];
         this.document[listsProperty[this.keywordIndex]] = [];
-        for (let i: number = 0; i < documentHelper.lists.length; i++) {
-            let list: WList = documentHelper.lists[i];
+        for (let i: number = 0; i < documentHelper.owner.docxRenderer.lists.length; i++) {
+            let list: WList = documentHelper.owner.docxRenderer.lists[i];
             if (this.lists.indexOf(list.listId) > -1) {
                 this.document[listsProperty[this.keywordIndex]].push(this.writeList(list));
                 if (abstractLists.indexOf(list.abstractListId) < 0) {
@@ -2638,6 +2708,9 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
 
         listLevel[isLegalStyleNumberingProperty[this.keywordIndex]] = HelperMethods.getBoolInfo(wListLevel.isLegalStyleNumbering, this.keywordIndex);
         listLevel[followCharacterProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getFollowCharacterType(wListLevel.followCharacter) : wListLevel.followCharacter;
+        if (wListLevel.numberAlignment !== 'Left') {
+            listLevel[numberAlignmentProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getListNumberAlignmentEnumValue(wListLevel.numberAlignment) : wListLevel.numberAlignment;
+        }
         listLevel[listLevelPatternProperty[this.keywordIndex]] = this.keywordIndex == 1 ? this.getListLevelPatternEnumValue(wListLevel.listLevelPattern) : wListLevel.listLevelPattern;
         listLevel[numberFormatProperty[this.keywordIndex]] = wListLevel.numberFormat;
         listLevel[paraStyleNameProperty[this.keywordIndex]] = wListLevel.paraStyleName;
@@ -2648,7 +2721,7 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
     }
     private getParentBlock(widget: BlockWidget): BlockWidget {
         if (widget.isInsideTable) {
-            widget = this.owner.documentHelper.layout.getParentTable(widget);
+            widget = this.owner.docxRenderer.layout.getParentTable(widget);
         }
         return widget;
     }
@@ -3612,6 +3685,16 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
                 return 0;
         }
     }
+    private getListNumberAlignmentEnumValue(numberAlignment: ListNumberAlignment): number {
+        switch (numberAlignment) {
+            case 'Center':
+                return 1;
+            case 'Right':
+                return 2;
+            default:
+                return 0;
+        }
+    }
     private getFollowCharacterType(followCharacterType: FollowCharacterType): number {
         switch (followCharacterType) {
             case 'Tab':
@@ -3622,7 +3705,6 @@ private hasSameContentControlProperties(props1: any, props2: any): boolean {
                 return 2;
         }
     }
-
 
     /** 
      * @private

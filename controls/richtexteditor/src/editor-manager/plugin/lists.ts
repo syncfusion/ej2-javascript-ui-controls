@@ -735,9 +735,14 @@ export class Lists {
         startNode = startNode.nodeName !== 'LI' && !isNOU(startNode.closest('LI')) ? startNode.closest('LI') : startNode;
         endNode = endNode.nodeName !== 'LI' && endNode.nodeName !== '#text' && !isNOU(endNode.closest('LI')) ? endNode.closest('LI') : endNode;
         const endNodeNextElementSibling: boolean = (!isNOU(endParentList) && isNOU(endParentList.nextElementSibling));
+        const ancestor: Element = range.commonAncestorContainer as Element;
+        const ancestorToRemove: Element = ancestor.nodeName === 'LI' ? ancestor.parentElement : ancestor;
+        // Only remove the whole list when the selection actually covers all of its content
+        const coversWholeList: boolean = !isNOU(ancestorToRemove) && ancestorToRemove.nodeType === Node.ELEMENT_NODE &&
+            range.toString().replace(/[\u200B\uFEFF\s]/g, '').length >= ancestorToRemove.textContent.replace(/[\u200B\uFEFF\s]/g, '').length;
         if (((range.commonAncestorContainer.nodeName === 'OL' || range.commonAncestorContainer.nodeName === 'UL' || range.commonAncestorContainer.nodeName === 'LI') &&
-        isNOU(endNode.nextElementSibling) && endNode.textContent.length === range.endOffset && endNodeNextElementSibling &&
-        isNOU(startNode.previousElementSibling) && range.startOffset === 0) ||
+        coversWholeList && isNOU(endNode.nextElementSibling) && endNode.textContent.length === range.endOffset &&
+        endNodeNextElementSibling && isNOU(startNode.previousElementSibling) && range.startOffset === 0) ||
         (Browser.userAgent.indexOf('Firefox') !== -1 && range.startContainer === range.endContainer && range.startContainer === this.parent.editableElement &&
         range.startOffset === 0 && range.endOffset === 1)) {
             // Find where to place the cursor before removing elements for safari
@@ -2130,10 +2135,16 @@ export class Lists {
             const existingValue: string = element.getAttribute(key);
             if (existingValue) {
                 // Merge values for attributes like class, style, etc.
-                if (key === 'class' || key === 'style') {
+                if (key === 'class') {
                     // Avoid duplicate values
                     const mergedValue: string = Array.from(new Set((existingValue + ' ' + newValue).trim().split(/\s+/))).join(' ');
                     element.setAttribute(key, mergedValue);
+                } else if (key === 'style') {
+                    // Merge per property so repeated values (e.g. "0in;") are not dropped
+                    const holder: HTMLElement = document.createElement('div');
+                    holder.setAttribute('style', existingValue);
+                    holder.style.cssText += ';' + newValue;
+                    element.setAttribute(key, holder.getAttribute('style'));
                 } else {
                     // For other attributes, you can decide to overwrite or merge based on your needs
                     element.setAttribute(key, newValue); // Overwrite by default
@@ -2311,7 +2322,7 @@ export class Lists {
         if (wrapElement.getAttribute('style')) {
             const removableStyles: string[] = ['color', 'font-size', 'font-family', 'font-weight', 'font-style'];
             removableStyles.forEach((prop: string) => {
-                if (wrapElement.style.getPropertyValue(prop)) {
+                if (wrapElement.style.getPropertyValue(prop) && this.isMarkerStyleCopiedFromContent(element, prop)) {
                     wrapElement.style.removeProperty(prop);
                 }
             });

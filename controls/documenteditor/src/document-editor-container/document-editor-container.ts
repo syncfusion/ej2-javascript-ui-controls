@@ -2,20 +2,20 @@ import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, Mod
 import { Event, EmitType } from '@syncfusion/ej2-base';
 import { Toolbar } from './tool-bar/tool-bar';
 import { DocumentEditorContainerModel } from './document-editor-container-model';
+import '../document-editor/all-modules';
 import { DocumentEditor, DocumentEditorSettings, DocumentEditorWebMcpSettings, DocumentSettings } from '../document-editor/document-editor';
 import { HeaderFooterProperties } from './properties-pane/header-footer-pane';
 import { ImageProperties } from './properties-pane/image-properties-pane';
 import { TocProperties } from './properties-pane/table-of-content-pane';
 import { TableProperties } from './properties-pane/table-properties-pane';
 import { StatusBar } from './properties-pane/status-bar';
-import { ViewChangeEventArgs, RequestNavigateEventArgs, ContainerContentChangeEventArgs, ContainerSelectionChangeEventArgs, ContainerDocumentChangeEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, BeforePaneSwitchEventArgs, LayoutType, CommentDeleteEventArgs, RevisionActionEventArgs, ServiceFailureArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, ToolbarItem, ToolbarMode, FileMenuItemType, RibbonLayoutType, WebMcpToolExecuteEventArgs, WebMcpTool } from '../document-editor/base';
+import { ViewChangeEventArgs, RequestNavigateEventArgs, ContainerContentChangeEventArgs, ContainerSelectionChangeEventArgs, ContainerDocumentChangeEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, BeforePaneSwitchEventArgs, LayoutType, CommentDeleteEventArgs, RevisionActionEventArgs, ServiceFailureArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, ToolbarItem, ToolbarMode, FileMenuItemType, RibbonLayoutType, WebMcpToolExecuteEventArgs, WebMcpTool, contentChangeEvent, documentChangeEvent, customContextMenuBeforeOpenEvent, customContextMenuSelectEvent, selectionChangeEvent, internalZoomFactorChange, internalviewChangeEvent, protectionTypeChangeEvent, internalDocumentEditorSettingsChange, internalStyleCollectionChange, internalAsyncPagesVisible, internalAutoResize, beforeAutoResize, trackChanges, internalOptionPaneChange, internalFormatPainterStateChange, beforeXmlHttpRequestSend, commentDeleteEvent, revisionActionEvent, beforeCommentActionEvent, beforePaste, trackChangeEvent, beforePaneSwitchEvent, serviceFailureEvent } from '../document-editor/base/index';
 import { createSpinner } from '@syncfusion/ej2-popups';
 import { ContainerServerActionSettingsModel, DocumentEditorModel, DocumentEditorSettingsModel, DocumentEditorWebMcpSettingsModel, DocumentSettingsModel, FormFieldSettingsModel } from '../document-editor/document-editor-model';
-import { CharacterFormatProperties, ParagraphFormatProperties, SectionFormatProperties } from '../document-editor/implementation';
+import { HelperMethods, SectionFormatProperties } from '../index';
 import { CustomToolbarItemModel, TrackChangeEventArgs, AutoResizeEventArgs, ContentChangeEventArgs, BeforePasteEventArgs } from '../document-editor/base/events-helper';
 import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';
-import { beforeAutoResize, internalAutoResize, internalZoomFactorChange, beforeCommentActionEvent, commentDeleteEvent, contentChangeEvent, trackChangeEvent, beforePaneSwitchEvent, serviceFailureEvent, documentChangeEvent, selectionChangeEvent, customContextMenuSelectEvent, customContextMenuBeforeOpenEvent, internalviewChangeEvent, beforeXmlHttpRequestSend, protectionTypeChangeEvent, internalDocumentEditorSettingsChange, internalStyleCollectionChange, revisionActionEvent, trackChanges, internalOptionPaneChange, beforePaste, internalAsyncPagesVisible, internalFormatPainterStateChange } from '../document-editor/base/constants';
-import { HelperMethods } from '../index';
+import { CharacterFormatProperties, ParagraphFormatProperties} from '@syncfusion/ej2-docx-renderer';
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { DialogUtility } from '@syncfusion/ej2-popups';
 import { Text } from './properties-pane/text-properties';
@@ -571,6 +571,7 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
                     }
                     if (this.documentEditor) {
                         this.documentEditor.enableTrackChanges = newModel.enableTrackChanges;
+                        this.documentEditor.docxRenderer.enableTrackChanges = newModel.enableTrackChanges;
                         if (this.toolbarHandler) {
                             this.toolbarHandler.toggleTrackChanges(newModel.enableTrackChanges);
                         }
@@ -622,6 +623,7 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
                 case 'documentSettings':
                     if (this.documentEditor) {
                         this.documentEditor.documentSettings.compatibilityMode = this.documentSettings.compatibilityMode;
+                        this.documentEditor.docxRenderer.documentSettings.compatibilityMode = this.documentEditor.documentSettings.compatibilityMode;
                     }
                     break;
                 case 'documentEditorSettings':
@@ -826,7 +828,7 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
             this.showPropertiesPane = !restrictEditing;
             this.showHidePropertiesPane(!restrictEditing);
         }
-        this.documentEditor.trackChangesPane.enableDisableButton(!restrictEditing && !this.documentEditor.documentHelper.isDocumentProtected);
+        this.documentEditor.trackChangesPane.enableDisableButton(!restrictEditing && !this.documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected);
     }
 
     private setFormat(): void {
@@ -876,31 +878,39 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
             let documentEditor: DocumentEditor = this.documentEditor;
             if (!isNullOrUndefined(settings.applyShading)) {
                 documentEditor.documentEditorSettings.formFieldSettings.applyShading = settings.applyShading;
+                documentEditor.docxRenderer.documentEditorSettings.formFieldSettings.applyShading = documentEditor.documentEditorSettings.formFieldSettings.applyShading;
             }
             if (!isNullOrUndefined(settings.formFillingMode)) {
                 documentEditor.documentEditorSettings.formFieldSettings.formFillingMode = settings.formFillingMode;
+                documentEditor.docxRenderer.documentEditorSettings.formFieldSettings.formFillingMode = documentEditor.documentEditorSettings.formFieldSettings.formFillingMode;
             }
             if (!isNullOrUndefined(settings.formattingExceptions)) {
                 documentEditor.documentEditorSettings.formFieldSettings.formattingExceptions = settings.formattingExceptions;
+                documentEditor.docxRenderer.documentEditorSettings.formFieldSettings.formattingExceptions = documentEditor.documentEditorSettings.formFieldSettings.formattingExceptions;
             }
             if (!isNullOrUndefined(settings.selectionColor)) {
                 documentEditor.documentEditorSettings.formFieldSettings.selectionColor = settings.selectionColor;
+                documentEditor.docxRenderer.documentEditorSettings.formFieldSettings.selectionColor = documentEditor.documentEditorSettings.formFieldSettings.selectionColor;
             }
             if (!isNullOrUndefined(settings.shadingColor)) {
                 documentEditor.documentEditorSettings.formFieldSettings.shadingColor = settings.shadingColor;
+                documentEditor.docxRenderer.documentEditorSettings.formFieldSettings.shadingColor = documentEditor.documentEditorSettings.formFieldSettings.shadingColor;
             }
         }
         if (this.documentEditorSettings.searchHighlightColor) {
             this.documentEditor.documentEditorSettings.searchHighlightColor = HelperMethods.sanitizeString(this.documentEditorSettings.searchHighlightColor);
+            this.documentEditor.docxRenderer.documentEditorSettings.searchHighlightColor =  this.documentEditor.documentEditorSettings.searchHighlightColor;
         }
         if (this.documentEditorSettings.fontFamilies) {
             this.documentEditor.documentEditorSettings.fontFamilies = JSON.parse(HelperMethods.sanitizeString(JSON.stringify(this.documentEditorSettings.fontFamilies)));
         }
         if (this.documentEditorSettings.collaborativeEditingSettings) {
             this.documentEditor.documentEditorSettings.collaborativeEditingSettings = this.documentEditorSettings.collaborativeEditingSettings;
+            this.documentEditor.docxRenderer.documentEditorSettings.collaborativeEditingSettings = this.documentEditor.documentEditorSettings.collaborativeEditingSettings;
         }
         if (this.documentEditorSettings.printDevicePixelRatio) {
             this.documentEditor.documentEditorSettings.printDevicePixelRatio = this.documentEditorSettings.printDevicePixelRatio;
+            this.documentEditor.docxRenderer.documentEditorSettings.printDevicePixelRatio = this.documentEditor.documentEditorSettings.printDevicePixelRatio;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.enableOptimizedTextMeasuring)) {
             this.documentEditor.documentEditorSettings.enableOptimizedTextMeasuring = this.documentEditorSettings.enableOptimizedTextMeasuring;
@@ -913,12 +923,15 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
         }
         if (!isNullOrUndefined(this.documentEditorSettings.showHiddenMarks)) {
             this.documentEditor.documentEditorSettings.showHiddenMarks = this.documentEditorSettings.showHiddenMarks;
+            this.documentEditor.docxRenderer.documentEditorSettings.showHiddenMarks = this.documentEditor.documentEditorSettings.showHiddenMarks;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.showBookmarks)) {
             this.documentEditor.documentEditorSettings.showBookmarks = this.documentEditorSettings.showBookmarks;
+            this.documentEditor.docxRenderer.documentEditorSettings.showBookmarks = this.documentEditor.documentEditorSettings.showBookmarks;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.highlightEditableRanges)) {
             this.documentEditor.documentEditorSettings.highlightEditableRanges = this.documentEditorSettings.highlightEditableRanges;
+             this.documentEditor.docxRenderer.documentEditorSettings.highlightEditableRanges = this.documentEditor.documentEditorSettings.highlightEditableRanges;
         }
 
         if (!isNullOrUndefined(this.documentEditorSettings.allowDragAndDrop)) {
@@ -957,16 +970,20 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
         }
         if (!isNullOrUndefined(this.documentEditorSettings.revisionSettings)) {
             this.documentEditor.documentEditorSettings.revisionSettings = this.documentEditorSettings.revisionSettings;
+            this.documentEditor.docxRenderer.documentEditorSettings.revisionSettings = this.documentEditor.documentEditorSettings.revisionSettings;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.openAsyncSettings)) {
             this.documentEditor.documentEditorSettings.openAsyncSettings = this.documentEditorSettings.openAsyncSettings;
+            this.documentEditor.docxRenderer.documentEditorSettings.openAsyncSettings = this.documentEditor.documentEditorSettings.openAsyncSettings;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.allowHyphensInBookmarkNames)) {
             this.documentEditor.documentEditorSettings.allowHyphensInBookmarkNames = this.documentEditorSettings.allowHyphensInBookmarkNames;
+            this.documentEditor.docxRenderer.documentEditorSettings.allowHyphensInBookmarkNames = this.documentEditor.documentEditorSettings.allowHyphensInBookmarkNames;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.commentSettings)) {
             if (!isNullOrUndefined(this.documentEditorSettings.commentSettings.highlightCommentsByAuthor)) {
                 this.documentEditor.documentEditorSettings.commentSettings.highlightCommentsByAuthor = this.documentEditorSettings.commentSettings.highlightCommentsByAuthor;
+                this.documentEditor.docxRenderer.documentEditorSettings.commentSettings.highlightCommentsByAuthor = this.documentEditor.documentEditorSettings.commentSettings.highlightCommentsByAuthor;
             }
         }
     }
@@ -1357,9 +1374,11 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
      * @private
      */
     public onDocumentChange(): void {
-        this.enableTrackChanges = this.documentEditor.enableTrackChanges;
-        if (!isNullOrUndefined(this.documentSettings) && !isNullOrUndefined(this.documentEditor)
-            && !isNullOrUndefined(this.documentEditor.documentSettings)) {
+        this.enableTrackChanges = this.documentEditor.enableTrackChanges = this.documentEditor.docxRenderer.enableTrackChanges;
+        if (!isNullOrUndefined(this.documentSettings) && !isNullOrUndefined(this.documentEditor) && !isNullOrUndefined(this.documentEditor.documentSettings)) {
+            if (this.documentEditor.documentSettings.compatibilityMode !== this.documentEditor.docxRenderer.documentSettings.compatibilityMode) {
+                this.documentEditor.documentSettings.compatibilityMode = this.documentEditor.docxRenderer.documentSettings.compatibilityMode;
+            }
             this.documentSettings.compatibilityMode = this.documentEditor.documentSettings.compatibilityMode;
         }
         if (!isNullOrUndefined(this.documentEditorSettings) && !isNullOrUndefined(this.documentEditorSettings.fontFamilies)) {
@@ -1504,8 +1523,8 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
         if (((this.restrictEditing) && !this.showPropertiesPane) || isNullOrUndefined(this.tableProperties)) {
             return;
         }
-        let isProtectedDocument: boolean = this.documentEditor.documentHelper.protectionType !== 'NoProtection';
-        let allowFormatting: boolean = isProtectedDocument && this.documentEditor.documentHelper.restrictFormatting;
+        let isProtectedDocument: boolean = this.documentEditor.documentHelper.owner.docxRenderer.protectionType !== 'NoProtection';
+        let allowFormatting: boolean = isProtectedDocument && this.documentEditor.documentHelper.owner.docxRenderer.restrictFormatting;
         let isSelectionInProtectecRegion: boolean = this.documentEditor.editorModule.restrictEditing;
 
         if (isProtectedDocument) {
@@ -1660,7 +1679,7 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
      */
     public getDocumentParagraphFormat(): ParagraphFormatProperties {
         let format: ParagraphFormatProperties = {};
-        HelperMethods.writeParagraphFormatProperties(this.documentEditor.documentHelper.paragraphFormat, format);
+        HelperMethods.writeParagraphFormatProperties(this.documentEditor.documentHelper.owner.docxRenderer.paragraphFormat, format);
         return format;
     }
     /**
@@ -1677,7 +1696,7 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
      */
     public getDocumentCharacterFormat(): CharacterFormatProperties {
         let format: CharacterFormatProperties = {};
-        HelperMethods.writeCharacterFormatProperties(this.documentEditor.documentHelper.characterFormat, format);
+        HelperMethods.writeCharacterFormatProperties(this.documentEditor.documentHelper.owner.docxRenderer.characterFormat, format);
         return format;
     }
 

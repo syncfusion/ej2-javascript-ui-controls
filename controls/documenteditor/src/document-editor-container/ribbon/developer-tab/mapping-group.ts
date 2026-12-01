@@ -110,7 +110,7 @@ export class MappingGroup {
     public updateSelection(): void {
         // Update UI state based on current selection
         const isReadOnly: boolean = this.documentEditor.isReadOnly;
-        const isDocumentProtected: boolean = this.documentEditor.documentHelper.isDocumentProtected;
+        const isDocumentProtected: boolean = this.documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected;
 
         // Disable XML mapping in read-only mode or protected document
         const enableXmlMapping: boolean = !isReadOnly && !isDocumentProtected;

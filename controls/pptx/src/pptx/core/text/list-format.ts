@@ -22,7 +22,7 @@ import { OFFICE_REL_ATTR_NS } from '../presentation/constants';
 import {
     allocateNextMediaPartName, copyPictureBytes, detectPictureContentType, enforcePictureMediaInsertLimits,
     extensionForPictureContentType, PictureDataInput
-} from '../pictures/add-picture';
+} from '../pictures/media-data';
 import { PictureMediaAccess } from '../pictures/media-access';
 import { arrayIncludes, objectValues } from '../util/es5-compat';
 import { OoxmlAttribute, OoxmlElement, OoxmlText } from '../xml/index';

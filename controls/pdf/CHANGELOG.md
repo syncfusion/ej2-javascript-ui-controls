@@ -2,21 +2,16 @@
 
 ## [Unreleased]
 
-## 35.2.14 (2026-11-26)
+## 35.2.15 (2026-12-01)
 
 ### PDF
 
 #### Bug Fixes
 
 - Resolved an issue where form fields were not parsed after multiple save operations.
-- Resolved an issue where free text annotations were not preserved when copying pages.
-- Resolved an issue where free text annotations with cloud borders were not preserved with call out lines.
+- Resolved an issue where complex-script text was not rendered correctly in form fields.
 
-#### Features
-
-- Enhanced PDF text rendering with complex script support.
-
-## 35.2.13 (2026-11-24)
+## 35.2.14 (2026-11-26)
 
 ### PDF
 
@@ -24,6 +19,7 @@
 
 - Enhanced PDF layer management with named groups and radio groups.
 - Added support for OpenType Font parsing in PDF documents.
+- Enhanced PDF text rendering with complex script support.
 
 #### Bug Fixes
 
@@ -31,6 +27,8 @@
 - Resolved an issue where polygon annotations were not flattened properly in a specific PDF document.
 - Resolved an issue where a script error occurred when accessing the font properties of a text box field.
 - Resolved an issue where arrowheads were rendered incorrectly in line annotations with large dashed border patterns.
+- Resolved an issue where free text annotations were not preserved when copying pages.
+- Resolved an issue where free text annotations with cloud borders were not preserved with call out lines.
 
 ## 35.2.12 (2026-11-18)
 

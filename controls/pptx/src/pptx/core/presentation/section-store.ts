@@ -34,6 +34,11 @@ export class SectionStore {
     private addSlideImpl: (options?: AddSlideOptions) => Slide = (): Slide => {
         throw new PresentationError('model/detached-object', 'Sections are not attached to a presentation.');
     };
+    /**
+     * Moves one slide inside `p:sldIdLst` without reassigning its section.
+     * Bound by the presentation so a section move can carry its slides.
+     */
+    private placeSlideImpl: ((slide: Slide, toIndex: number) => void) | undefined;
     /** When false, the loaded extension is still byte-preserved by the DOM. */
     private dirty: boolean = false;
 
@@ -45,6 +50,16 @@ export class SectionStore {
      */
     attachAddSlide(impl: (options?: AddSlideOptions) => Slide): void {
         this.addSlideImpl = impl;
+    }
+
+    /**
+     * Binds slide placement so {@link SectionStore.move} keeps `p:sldIdLst` in section order.
+     *
+     * @param {Function} impl - Presentation slide placement. Must not reassign section membership.
+     * @returns {void} Nothing.
+     */
+    attachPlaceSlide(impl: (slide: Slide, toIndex: number) => void): void {
+        this.placeSlideImpl = impl;
     }
 
     /**
@@ -127,7 +142,45 @@ export class SectionStore {
      * @returns {void} Nothing.
      */
     move(section: Section, index: number): void {
-        this.insert(index, section);
+        const from: number = this.items.indexOf(section);
+        if (from < 0) {
+            throw new PresentationError('model/invalid-argument', 'Section is not a member of this presentation.');
+        }
+        if (!Number.isInteger(index) || index < 0 || index >= this.items.length) {
+            throw new PresentationError('model/out-of-range', 'Section index ' + String(index) +
+                ' is out of range (length ' + String(this.items.length) + ').');
+        }
+        if (from === index) {
+            return;
+        }
+        // PowerPoint shows sections in the order of their slides in p:sldIdLst, not
+        // the order of p14:section children. Carry this section's slides to the
+        // destination as one contiguous block.
+        const slides: ReadonlyArray<Slide> = this.slidesOf(section);
+        if (this.placeSlideImpl !== undefined && slides.length > 0) {
+            let destination: number = 0;
+            const movingForward: boolean = index > from;
+            const limit: number = movingForward ? index + 1 : index;
+            for (let i: number = 0; i < limit; i++) {
+                if (i === from) {
+                    continue;
+                }
+                destination += this.slidesOf(arrayAt(this.items, i)).length;
+            }
+            const place: (slide: Slide, toIndex: number) => void = this.placeSlideImpl;
+            if (movingForward) {
+                for (let s: number = 0; s < slides.length; s++) {
+                    place(arrayAt(slides, s), destination + s);
+                }
+            } else {
+                for (let s: number = slides.length - 1; s >= 0; s--) {
+                    place(arrayAt(slides, s), destination);
+                }
+            }
+        }
+        this.items.splice(from, 1);
+        this.items.splice(index, 0, section);
+        this.dirty = true;
     }
 
     /**
@@ -211,6 +264,60 @@ export class SectionStore {
         this.assertIndex(sectionIndex);
         this.assign(arrayAt(this.items, sectionIndex), slide);
         this.dirty = true;
+    }
+
+    /**
+     * Puts a slide that was inserted or moved into the section of its neighbour: the nearest slide before it, or the
+     * nearest one after it when it is first. No-op when the presentation has no sections.
+     *
+     * @param {Slide} slide - Slide already placed in `slides`.
+     * @param {ReadonlyArray<Slide>} slides - Slides in presentation order.
+     * @returns {void} Nothing.
+     */
+    adoptNeighbourSection(slide: Slide, slides: ReadonlyArray<Slide>): void {
+        if (this.items.length === 0) {
+            return;
+        }
+        const position: number = slides.indexOf(slide);
+        let owner: Section = undefined;
+        for (let i: number = position - 1; i >= 0 && owner === undefined; i--) {
+            owner = this.bySlide.get(arrayAt(slides, i));
+        }
+        for (let i: number = position + 1; i < slides.length && owner === undefined; i++) {
+            owner = this.bySlide.get(arrayAt(slides, i));
+        }
+        this.assign(owner === undefined ? arrayAt(this.items, 0) : owner, slide);
+        this.dirty = true;
+    }
+
+    /**
+     * Id of the section a slide belongs to.
+     *
+     * @param {Slide} slide - Slide of this presentation.
+     * @returns {string | undefined} Section id, or `undefined` when the slide is in no section.
+     */
+    sectionIdOf(slide: Slide): string | undefined {
+        const owner: Section = this.bySlide.get(slide);
+        return owner === undefined ? undefined : owner.id;
+    }
+
+    /**
+     * Assigns a slide to the section with the given id, when that section still exists.
+     *
+     * @param {Slide} slide - Slide of this presentation.
+     * @param {string} sectionId - Section id.
+     * @returns {boolean} `true` when the slide was assigned.
+     */
+    assignToSectionId(slide: Slide, sectionId: string): boolean {
+        for (let i: number = 0; i < this.items.length; i++) {
+            const section: Section = arrayAt(this.items, i);
+            if (section.id === sectionId) {
+                this.assign(section, slide);
+                this.dirty = true;
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

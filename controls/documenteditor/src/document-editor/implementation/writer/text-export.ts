@@ -1,7 +1,8 @@
 /* eslint-disable */
 import { StreamWriter } from '@syncfusion/ej2-file-utils';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { HeaderFooters } from '../viewer/page';
+import { HeaderFooters } from '@syncfusion/ej2-docx-renderer';
+
 import { DocumentHelper } from '../viewer';
 /**
  * Exports the document to Text format.

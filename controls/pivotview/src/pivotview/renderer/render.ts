@@ -2101,9 +2101,12 @@ export class Render {
             const grouping: HTMLElement = this.parent.element.querySelector('.' + cls.GRID_GROUPING_BAR_CLASS) as HTMLElement;
             const toolbar: HTMLElement = this.parent.element.querySelector('.' + cls.GRID_TOOLBAR) as HTMLElement;
             const pager: HTMLElement = this.parent.element.querySelector('.' + cls.GRID_PAGER) as HTMLElement;
+            const hScroll: HTMLElement = this.parent.element.querySelector('.' + cls.VIRTUALTABLE_DIV) as HTMLElement;
+            const hScrollHeight: number = hScroll && hScroll.style.display !== 'none' ? hScroll.offsetHeight : 0;
             const height: number = Math.max(40, this.parent.getHeightAsNumber() - (header ? header.offsetHeight : 0) -
-                (grouping ? grouping.offsetHeight : 0) - (toolbar ? toolbar.offsetHeight : 0) - (pager ? pager.offsetHeight : 0) - 2);
-            if (elementCreated) {
+                (grouping ? grouping.offsetHeight : 0) - (toolbar ? toolbar.offsetHeight : 0) - (pager ? pager.offsetHeight : 0) -
+                hScrollHeight - 2);
+            if (elementCreated && this.parent.grid.height !== height) {
                 this.parent.grid.height = height;
                 this.parent.grid.dataBind();
             }

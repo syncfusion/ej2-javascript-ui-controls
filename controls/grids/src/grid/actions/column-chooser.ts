@@ -71,6 +71,7 @@ export class ColumnChooser implements IAction {
     private reorderDraggable: Draggable;
     private draggedListItem: HTMLElement;
     private dropTargetListItem: HTMLElement;
+    private dragCloneElement: HTMLElement;
     private dropAfterTarget: boolean = false;
     private isDropAllowed: boolean = false;
     private dropContainer: HTMLElement;
@@ -1269,6 +1270,7 @@ export class ColumnChooser implements IAction {
         dragClone.textContent = listItem.querySelector('.e-label').textContent;
         const appendTarget: HTMLElement = this.toolPanelHostElement ? this.parent.element : this.dlgObj.element;
         appendTarget.appendChild(dragClone);
+        this.dragCloneElement = dragClone;
         return dragClone;
     }
 
@@ -1302,7 +1304,7 @@ export class ColumnChooser implements IAction {
     private reorderDrag(dragArgs: { target: Element, event: MouseEvent, element: HTMLElement }): void {
         this.clearDropIndicator();
         this.isDropAllowed = false;
-        const dragClone: HTMLElement = dragArgs.element || this.parent.element.querySelector('.e-cc-dragclone') as HTMLElement;
+        const dragClone: HTMLElement = this.dragCloneElement;
         const targetListItem: HTMLElement = parentsUntil(dragArgs.target, 'e-cclist') as HTMLElement;
         const targetColumn: Column = this.getColumnFromListItem(targetListItem);
         const sourceColumn: Column = this.getColumnFromListItem(this.draggedListItem);
@@ -1332,10 +1334,26 @@ export class ColumnChooser implements IAction {
             classList(dragClone, this.isDropAllowed ? ['e-defaultcur'] : ['e-notallowedcur'],
                       this.isDropAllowed ? ['e-notallowedcur'] : ['e-defaultcur']);
         }
+        this.autoScrollList(dragArgs.event);
         this.parent.trigger(events.columnDrag, { target: dragArgs.target, draggableType: 'columnchooser', column: sourceColumn });
     }
 
+    // Scrolls the list a step on each drag move while the pointer is near its top or bottom edge (not while over a zone).
+    private autoScrollList(event: MouseEvent): void {
+        const list: HTMLElement = this.mainDiv.querySelector('.e-cc-contentdiv') as HTMLElement;
+        if (!list || this.dropContainer) { return; }
+        const touchList: { clientY: number }[] = (event as MouseEvent & { changedTouches?: { clientY: number }[] }).changedTouches;
+        const pointerY: number = touchList ? touchList[0].clientY : event.clientY;
+        const listRect: ClientRect = list.getBoundingClientRect();
+        if (pointerY > listRect.bottom - 30) {
+            list.scrollTop += 10;
+        } else if (pointerY < listRect.top + 30) {
+            list.scrollTop -= 10;
+        }
+    }
+
     private reorderDragStop(dragArgs: { target: Element, helper: HTMLElement, cancel?: boolean }): void {
+        this.dragCloneElement = null;
         const sourceColumn: Column = this.getColumnFromListItem(this.draggedListItem);
         const dropTargetListItem: HTMLElement = this.dropTargetListItem;
         const insertAfterTarget: boolean = this.dropAfterTarget;

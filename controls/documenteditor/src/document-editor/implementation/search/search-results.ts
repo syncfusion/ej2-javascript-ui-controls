@@ -1,8 +1,9 @@
 import { Search } from './search';
-import { TextSearchResultInfo, ParagraphInfo } from '../editor/editor-helper';
+import { ParagraphInfo } from '@syncfusion/ej2-docx-renderer';
+
 import { TextSearchResult } from './text-search-result';
 import { TextPosition } from '../selection/selection-helper';
-import { TextSearchResults } from './text-search-results';
+import { TextSearchResultInfo } from '../editor';
 /**
  * Search Result info
  */
@@ -68,7 +69,6 @@ export class SearchResults {
         const endIndex: string = this.searchModule.documentHelper.owner.selectionModule.getHierarchicalIndex(blockInfo.paragraph, blockInfo.offset.toString());
         return { 'startOffset': startIndex, 'endOffset': endIndex };
     }
-
 
     private getModuleName(): string {
         return 'SearchResults';

@@ -1,0 +1,37 @@
+{
+	"name": "@syncfusion/ej2-docx-renderer",
+	"version": "35.1.37",
+	"description": "Feature-rich DOCX layout and rendering engine with built-in support for document canvas, tables, shapes, and charts.",
+	"keywords": [
+		"ej2",
+		"docx-renderer",
+		"syncfusion"
+	],
+	"homepage": "https://www.syncfusion.com/javascript-ui-controls",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-docx-renderer.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-docx-renderer.es5.js",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-dropdowns": "*",
+		"@syncfusion/ej2-office-chart": "*",
+		"markdown-spellcheck": "^1.3.1"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls.git"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}

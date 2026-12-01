@@ -1,5 +1,6 @@
 /* eslint-disable */
-import { DocumentEditor, Selection, TextPosition, Point, Page, CaretHeightInfo, ParagraphInfo, HelperMethods, Operation, ParagraphWidget, BlockWidget, TableWidget, TableRowWidget, TableCellWidget, ImageInfo, AbsolutePositionInfo, AbsoluteParagraphInfo, CONTROL_CHARACTERS, SectionBreakType, ElementBox, BookmarkElementBox, LineWidget, ListTextElementBox, ShapeElementBox, FootnoteElementBox, EditRangeStartElementBox, CommentElementBox, CommentCharacterElementBox, CommentView, MarkerInfo, FieldElementBox, FormField, FormFieldType, WCharacterFormat, ElementInfo, ImageElementBox, WParagraphFormat, WParagraphStyle, WCharacterStyle, WTableFormat, WRowFormat, WCellFormat, AutoFitType, WSectionFormat, HeaderFooterWidget, HeaderFooterType, Revision, WList, WAbstractList, listIdProperty, WStyle, WStyles, abstractListsProperty, listsProperty, abstractListIdProperty, nsidProperty, ProtectionType, ContentControlProperties, ContentControlWidgetType, ContentControl, GroupShapeElementBox, ServiceFailureArgs, ParagraphDialog, FontDialog } from '../../index'
+import { DocumentEditor, Selection, TextPosition, Operation, ImageInfo, CONTROL_CHARACTERS, SectionBreakType,  CommentView, MarkerInfo, FormFieldType, AutoFitType, HeaderFooterType, Revision, listIdProperty, abstractListsProperty, listsProperty, abstractListIdProperty, nsidProperty, ProtectionType, ContentControlWidgetType, ServiceFailureArgs, AbsoluteParagraphInfo, HelperMethods, AbsolutePositionInfo, CaretHeightInfo, FontDialog, ParagraphDialog } from '../../index'
+import { BlockWidget, BookmarkElementBox, CommentCharacterElementBox, CommentElementBox, ContentControl, ContentControlProperties, ElementBox, ElementInfo, FieldElementBox, FormField, GroupShapeElementBox, HeaderFooterWidget, ImageElementBox, LineWidget, ListTextElementBox, Page, ParagraphInfo, ParagraphWidget, Point, TableCellWidget, TableRowWidget, TableWidget, WAbstractList, WCellFormat, WCharacterFormat, WCharacterStyle, WList, WParagraphFormat, WParagraphStyle, WRowFormat, WSectionFormat, WStyle, WStyles, WTableFormat, EditRangeStartElementBox, ShapeElementBox, FootnoteElementBox } from '@syncfusion/ej2-docx-renderer';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { createElement } from '@syncfusion/ej2-base'
 
@@ -143,7 +144,6 @@ export class CollaborativeEditingHandler {
                 break;
         }
     }
-
 
     private isAcknowledgePending(): boolean {
         return !isNullOrUndefined(this.acknowledgmentPending);
@@ -382,7 +382,7 @@ export class CollaborativeEditingHandler {
                 let endOffset: any = this.getRelativePositionFromAbsolutePosition(action.operations[i].offset, false, false, false);
                 let endPosition: TextPosition = this.documentEditor.selection.getTextPosBasedOnLogicalIndex(endOffset);
                 this.documentEditor.selection.selectContent(endPosition, true);
-                let revision: Revision[] = this.documentEditor.selection.getCurrentRevision();
+                let revision: Revision[] = this.documentEditor.selection.getCurrentRevision() as Revision[];
                 revision[0].setDate(action.operations[i].text);
             }
             let startOffset = this.getRelativePositionFromAbsolutePosition(action.operations[i].offset, false, false, false);
@@ -429,7 +429,7 @@ export class CollaborativeEditingHandler {
                     let data: AbsoluteParagraphInfo = this.getRelativePositionFromAbsolutePosition(op2.offset, false, true, false);
                     if (data && data.rowWidget) {
 
-                        this.handleAcceptReject(data.rowWidget.rowFormat.getAllRevision(), op2);
+                        this.handleAcceptReject(data.rowWidget.rowFormat.getAllRevision() as Revision[], op2);
                     }
                     continue;
                 } else {
@@ -479,7 +479,7 @@ export class CollaborativeEditingHandler {
                                         bookmark.reference = newEnd;
                                         element = newEnd;
                                         previousLine.children.splice(previousLine.children.indexOf(previousEnd), 1);
-                                        this.documentEditor.documentHelper.layout.reLayoutParagraph(previousLine.paragraph, 0, 0);
+                                        this.documentEditor.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(previousLine.paragraph, 0, 0);
                                     }
                                     this.documentEditor.documentHelper.isBookmarkInserted = true;
                                     this.documentEditor.editorModule.insertElementsInternal(this.documentEditor.selectionModule.start, [element]);
@@ -524,7 +524,7 @@ export class CollaborativeEditingHandler {
                                 this.documentEditor.parser.parseFormFieldData(0, JSON.parse(markerData.formFieldData), formFieldData);
                                 field.formFieldData = formFieldData;
                             }
-                            let characterFormat: WCharacterFormat = new WCharacterFormat(undefined, this.documentEditor);
+                            let characterFormat: WCharacterFormat = new WCharacterFormat(undefined, this.documentEditor.docxRenderer);
                             if (op2.format) {
                                 let data: object = JSON.parse(op2.format);
                                 this.documentEditor.parser.parseCharacterFormat(0, data, characterFormat);
@@ -540,14 +540,14 @@ export class CollaborativeEditingHandler {
                         }
                     } else if (!isNullOrUndefined(markerData) && !isNullOrUndefined(markerData.commentId)) {
                         let commentType: number = op2.text === CONTROL_CHARACTERS.Marker_Start ? 0 : 1;
-                        let deleteComment: CommentElementBox = this.documentEditor.documentHelper.layout.getCommentById(this.deletedComments, markerData.commentId);
+                        let deleteComment: CommentElementBox = this.documentEditor.docxRenderer.layout.getCommentById(this.deletedComments, markerData.commentId);
                         let ownerDeleteComment: CommentElementBox = undefined;
                         if (isNullOrUndefined(deleteComment)) {
-                            deleteComment = this.documentEditor.documentHelper.layout.getCommentById(this.documentEditor.documentHelper.comments, markerData.commentId);
+                            deleteComment = this.documentEditor.docxRenderer.layout.getCommentById(this.documentEditor.docxRenderer.comments, markerData.commentId);
                             if (isNullOrUndefined(deleteComment) && !isNullOrUndefined(markerData.ownerCommentId)) {
-                                ownerDeleteComment = this.documentEditor.documentHelper.layout.getCommentById(this.documentEditor.documentHelper.comments, markerData.ownerCommentId);
+                                ownerDeleteComment = this.documentEditor.docxRenderer.layout.getCommentById(this.documentEditor.docxRenderer.comments, markerData.ownerCommentId);
                                 if (!isNullOrUndefined(ownerDeleteComment)) {
-                                    deleteComment = this.documentEditor.documentHelper.layout.getCommentById(ownerDeleteComment.replyComments, markerData.commentId);
+                                    deleteComment = this.documentEditor.docxRenderer.layout.getCommentById(ownerDeleteComment.replyComments, markerData.commentId);
                                 }
                             }
                         }
@@ -627,7 +627,7 @@ export class CollaborativeEditingHandler {
                     this.documentEditor.editorModule.insertColumnBreak();
                 } else {
                     if (op2.format) {
-                        let characterFormat: WCharacterFormat = new WCharacterFormat(undefined, this.documentEditor);
+                        let characterFormat: WCharacterFormat = new WCharacterFormat(undefined, this.documentEditor.docxRenderer);
                         var data: object = JSON.parse(op2.format);
                         this.documentEditor.parser.parseCharacterFormat(0, data, characterFormat);
                         this.documentEditor.selectionModule.isRetrieveFormatting = true;
@@ -714,7 +714,7 @@ export class CollaborativeEditingHandler {
                         let rowData: any = JSON.parse(op2.format);
                         this.documentEditor.documentHelper.owner.parser.parseRowFormat(rowData, (data.rowWidget as TableRowWidget).rowFormat, 0);
                         table.calculateGrid(false);
-                        this.documentEditor.documentHelper.layout.reLayoutTable(table);
+                        this.documentEditor.docxRenderer.layout.reLayoutTable(table);
                         this.documentEditor.editorModule.reLayout(this.documentEditor.selectionModule);
                     }
                 } else if (op2.text === CONTROL_CHARACTERS.Cell) {
@@ -723,7 +723,7 @@ export class CollaborativeEditingHandler {
                         let table: any = JSON.parse(op2.format);
                         this.documentEditor.documentHelper.owner.parser.parseTableFormat(table, tableData.tableWidget.tableFormat, 0);
                         tableData.tableWidget.calculateGrid(false);
-                        this.documentEditor.documentHelper.layout.reLayoutTable(tableData.tableWidget);
+                        this.documentEditor.docxRenderer.layout.reLayoutTable(tableData.tableWidget);
                         this.documentEditor.editorModule.reLayout(this.documentEditor.selectionModule);
                     }
                     if (op2.type === 'RowFormat') {
@@ -747,7 +747,7 @@ export class CollaborativeEditingHandler {
                     let format: WParagraphFormat = new WParagraphFormat(undefined);
                     this.documentEditor.parser.parseParagraphFormat(0, paragraphFormat, format);
                     this.updateList(op2, format);
-                    let list: WList = this.documentEditor.documentHelper.getListById(paragraphFormat.listFormat.nsid, true);
+                    let list: WList = this.documentEditor.docxRenderer.getListById(paragraphFormat.listFormat.nsid, true);
                     if (!isNullOrUndefined(list)) {
                         format.listFormat.listId = list.listId;
                         format.listFormat.list = list;
@@ -755,13 +755,13 @@ export class CollaborativeEditingHandler {
                     this.documentEditor.editorModule.onApplyParagraphFormat(op2.text, format.listFormat, false, false);
                 } else if (op2.type === 'RestartNumbering') {
                     let nsid: number = this.updateList(op2);
-                    let list: WList = this.documentEditor.documentHelper.getListById(nsid, true);
+                    let list: WList = this.documentEditor.docxRenderer.getListById(nsid, true);
                     this.documentEditor.editorModule.restartListAtInternal(this.documentEditor.selectionModule, list.listId, list.nsid);
                 } else if (op2.type === 'ContinueNumbering') {
                     let paragraphFormat: any = JSON.parse(op2.format);
                     let format: WParagraphFormat = new WParagraphFormat(undefined);
                     this.documentEditor.parser.parseParagraphFormat(0, paragraphFormat, format);
-                    let list: WList = this.documentEditor.documentHelper.getListById(format.listFormat.nsid, true);
+                    let list: WList = this.documentEditor.docxRenderer.getListById(format.listFormat.nsid, true);
                     if (!isNullOrUndefined(list)) {
                         format.listFormat.listId = list.listId;
                         format.listFormat.list = list;
@@ -811,14 +811,14 @@ export class CollaborativeEditingHandler {
         }
         contentControl = undefined;
         if (this.documentEditor.editor.isFieldOperation) {
-            this.documentEditor.documentHelper.layout.layoutWholeDocument();
+            this.documentEditor.documentHelper.layoutWholeDocument();
             this.documentEditor.editor.isFieldOperation = false;
         }
         if (!isNullOrUndefined(this.rowWidget)) {
-            let ownerTable: TableWidget = this.rowWidget.ownerTable.combineWidget(this.documentEditor.viewer) as TableWidget;
+            let ownerTable: TableWidget = this.rowWidget.ownerTable.combineWidget(this.documentEditor.docxRenderer.viewer) as TableWidget;
             ownerTable.updateRowIndex(0);
             ownerTable.calculateGrid(true);
-            this.documentEditor.documentHelper.layout.reLayoutTable(ownerTable);
+            this.documentEditor.docxRenderer.layout.reLayoutTable(ownerTable);
             this.documentEditor.editorModule.reLayout(this.documentEditor.selectionModule);
             this.rowWidget = undefined;
         }
@@ -899,12 +899,12 @@ export class CollaborativeEditingHandler {
         item.mentions = this.documentEditor.editor.getCommentInfo(text).itemData;
     }
     private getComment(commentID: string): CommentElementBox {
-        let collection: CommentElementBox[] = this.documentEditor.documentHelper.comments;
+        let collection: CommentElementBox[] = this.documentEditor.docxRenderer.comments;
         for (let i: number = 0; i < collection.length; i++) {
-            let comment: CommentElementBox = this.documentEditor.documentHelper.layout.getCommentById(collection, commentID);
+            let comment: CommentElementBox = this.documentEditor.docxRenderer.layout.getCommentById(collection, commentID);
             if (isNullOrUndefined(comment)) {
                 for (let j: number = 0; j < collection[i].replyComments.length; j++) {
-                    let replyComment: CommentElementBox = this.documentEditor.documentHelper.layout.getCommentById(collection[i].replyComments, commentID);
+                    let replyComment: CommentElementBox = this.documentEditor.docxRenderer.layout.getCommentById(collection[i].replyComments, commentID);
                     if (!isNullOrUndefined(replyComment)) {
                         return replyComment;
                     }
@@ -923,7 +923,7 @@ export class CollaborativeEditingHandler {
                 this.documentEditor.parser.keywordIndex = listData.optimizeSfdt ? 1 : 0;
             }
             if (!isNullOrUndefined(format)) {
-                let list: WList = this.documentEditor.documentHelper.getListById(format.listFormat.nsid, true);
+                let list: WList = this.documentEditor.docxRenderer.getListById(format.listFormat.nsid, true);
                 if (isNullOrUndefined(list)) {
                     this.updateListCollection(listData, this.documentEditor.parser.keywordIndex);
                 } else {
@@ -972,7 +972,7 @@ export class CollaborativeEditingHandler {
             }
         }
         this.documentEditor.parser.parseAbstractList(listData, this.documentEditor.documentHelper.abstractLists);
-        this.documentEditor.parser.parseList(listData, this.documentEditor.documentHelper.lists);
+        this.documentEditor.parser.parseList(listData, this.documentEditor.docxRenderer.lists);
     }
     private getObjectByCommentId(collection: CommentCharacterElementBox[], commentId: string): CommentCharacterElementBox {
         for (const obj of collection) {
@@ -990,10 +990,10 @@ export class CollaborativeEditingHandler {
         this.documentEditor.editorModule.deleteBookmarkInternal(existing);
         // Restore the selection-based layout state by relayouting the paragraphs that held the removed markers.
         if (startLine) {
-            this.documentEditor.documentHelper.layout.reLayoutParagraph(startLine.paragraph, 0, 0);
+            this.documentEditor.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(startLine.paragraph, 0, 0);
         }
         if (endLine && (!startLine || endLine.paragraph !== startLine.paragraph)) {
-            this.documentEditor.documentHelper.layout.reLayoutParagraph(endLine.paragraph, 0, 0);
+            this.documentEditor.documentHelper.owner.docxRenderer.layout.reLayoutParagraph(endLine.paragraph, 0, 0);
         }
     }
 
@@ -1396,7 +1396,7 @@ export class CollaborativeEditingHandler {
     }
     private getRelativePositionFromAbsolutePosition(offset: number, isTableInserted: boolean, isRowInserted: boolean, isCellInserted: boolean): string | any {
         let documentEditor = this.documentEditor;
-        let block: BlockWidget = this.documentEditor.documentHelper.pages[0].bodyWidgets[0].childWidgets[0] as BlockWidget;
+        let block: BlockWidget = this.documentEditor.docxRenderer.pages[0].bodyWidgets[0].childWidgets[0] as BlockWidget;
         let currentLength = 0;
         let positionInfo: AbsolutePositionInfo = { done: false };
 
@@ -1441,7 +1441,7 @@ export class CollaborativeEditingHandler {
     private getBlockIndexFromHeaderFooter(offset: number, currentLength: number, positionInfo: AbsolutePositionInfo, isTableInserted: boolean, isRowInserted: boolean, isCellInserted: boolean): AbsoluteParagraphInfo {
         //Iterate header/footer content;
         let blockObj: AbsoluteParagraphInfo;
-        const headersFooters = this.documentEditor.documentHelper.headersFooters;
+        const headersFooters = this.documentEditor.docxRenderer.headersFooters;
         for (const headerFooter of headersFooters) {
             for (let i = 0; i < 6; i++) {
                 const currentHeaderFooter = headerFooter[i];
@@ -1521,12 +1521,12 @@ export class CollaborativeEditingHandler {
         let cellCount: number = 0;
         let insertRow: number = 0;
         let data: AbsoluteParagraphInfo = this.getRelativePositionFromAbsolutePosition(operations[0].offset, false, true, false);
-        let tableWidget: TableWidget = (data.rowWidget as TableRowWidget).ownerTable.combineWidget(this.documentEditor.viewer) as TableWidget;
+        let tableWidget: TableWidget = (data.rowWidget as TableRowWidget).ownerTable.combineWidget(this.documentEditor.docxRenderer.viewer) as TableWidget;
         if (!isNullOrUndefined(operations[0].markerData)) {
             if (isNullOrUndefined(operations[0].format)) {
                 let row: TableRowWidget = data.rowWidget as TableRowWidget;
                 if (row.rowFormat.revisionLength > 0) {
-                    let revision: Revision = row.rowFormat.getRevision(0);
+                    let revision: Revision = this.documentEditor.editorModule.ensureEditorRevision(row.rowFormat.getRevision(0));
                     revision.accept();
                     return;
                 }
@@ -1582,7 +1582,7 @@ export class CollaborativeEditingHandler {
                 this.documentEditor.selectionModule.end.setPositionParagraph(lastPara.lastChild as LineWidget, (lastPara.lastChild as LineWidget).getEndOffset() + 1);
             }
             this.documentEditor.editorModule.checkAndRemoveComments();
-            this.table = data.cellWidget.ownerTable.combineWidget(this.documentEditor.viewer) as TableWidget;
+            this.table = data.cellWidget.ownerTable.combineWidget(this.documentEditor.docxRenderer.viewer) as TableWidget;
             let paragraph: ParagraphWidget = undefined;
             if (data.cellWidget.nextWidget) {
                 let nextCell: TableCellWidget = data.cellWidget.nextWidget as TableCellWidget;
@@ -1645,6 +1645,7 @@ export class CollaborativeEditingHandler {
         switch (operation.text) {
             case 'enableTrackChanges':
                 this.documentEditor.enableTrackChanges = operation.enableTrackChanges;
+                this.documentEditor.docxRenderer.enableTrackChanges = this.documentEditor.enableTrackChanges;
                 break;
             case 'protection':
                 this.documentEditor.documentHelper.restrictEditingPane.showHideRestrictPane(this.documentEditor.documentHelper.restrictEditingPane.isShowRestrictPane);
@@ -1718,7 +1719,7 @@ export class CollaborativeEditingHandler {
         this.sendLocalOperation()
     }
     private insertCharaterFormat(type: string, characterData: string): void {
-        let format: WCharacterFormat = new WCharacterFormat(undefined, this.documentEditor);
+        let format: WCharacterFormat = new WCharacterFormat(undefined, this.documentEditor.docxRenderer);
         let characterFormat: any = JSON.parse(characterData);
         let keys = Object.keys(characterFormat);
         this.documentEditor.documentHelper.owner.parser.parseCharacterFormat(0, characterFormat, format);
@@ -1767,7 +1768,7 @@ export class CollaborativeEditingHandler {
                     this.documentEditor.editorModule.onApplyParagraphFormat(keys[0], format.borders, false, false);
                 } else if (keys[0] === 'listFormat') {
                     this.updateList(operation, format);
-                    let list: WList = this.documentEditor.documentHelper.getListById(paragraphFormat.listFormat.nsid, true);
+                    let list: WList = this.documentEditor.docxRenderer.getListById(paragraphFormat.listFormat.nsid, true);
                     if (!isNullOrUndefined(list)) {
                         format.listFormat.listId = list.listId;
                         format.listFormat.list = list;

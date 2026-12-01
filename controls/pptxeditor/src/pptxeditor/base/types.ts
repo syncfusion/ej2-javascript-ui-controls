@@ -6,6 +6,27 @@
 
 import { FontResolutionMode, FontSubstitutionMap } from '../render/text/font-provider';
 import { PictureRenderSnapshot } from '@syncfusion/ej2-pptx';
+import { PptxEditor } from '../pptxeditor';
+
+/**
+ * Provides information about a key pressed within the PptxEditor.
+ */
+export interface PptxEditorKeyDownEventArgs {
+    /** The original keyboard event, including the pressed key and modifier keys. */
+    event: KeyboardEvent;
+
+    /**
+     * Whether the keyboard action has been handled. Defaults to `false`.
+     * Set to `true` to skip built-in editor keyboard actions without preventing
+     * browser behavior or stopping event propagation.
+     *
+     * @defaultValue false
+     */
+    isHandled: boolean;
+
+    /** The editor instance that triggered the event. */
+    source: PptxEditor;
+}
 
 /**
  * Bounds of one chart frame in slide points.
@@ -561,6 +582,9 @@ export interface HyperlinkClickEventArgs {
  * @interface IEditorEvents
  */
 export interface IEditorEvents {
+    /** Triggers before built-in keyboard actions when a key is pressed within the editor. */
+    keyDown?: (args: PptxEditorKeyDownEventArgs) => void;
+
     /**
      * Triggered after component initialization completes
      *

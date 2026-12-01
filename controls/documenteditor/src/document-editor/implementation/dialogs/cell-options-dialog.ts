@@ -1,12 +1,12 @@
-import { LayoutViewer } from '../index';
+import { TableCellWidget, TableRowWidget, WCellFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { TableOptionsDialog } from './index';
 import { Dialog } from '@syncfusion/ej2-popups';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
-import { WCellFormat } from '../index';
 import { isNullOrUndefined, L10n, createElement } from '@syncfusion/ej2-base';
-import { SelectionTableFormat, SelectionCellFormat } from '../index';
-import { TableRowWidget, TableCellWidget } from '../viewer/page';
+import { SelectionTableFormat, SelectionCellFormat, LayoutViewer } from '../index';
+
 import { TextPosition } from '../selection/selection-helper';
 import { DocumentHelper } from '../viewer';
 
@@ -235,8 +235,8 @@ export class CellOptionsDialog {
             this.documentHelper.owner.editorHistoryModule.currentBaseHistoryInfo.insertedFormat = cellFormat;
         }
         /* eslint-disable max-len */
-        this.documentHelper.selection.start.paragraph.associatedCell.ownerTable.combineWidget(this.owner);
-        this.applyCellMarginValue(this.documentHelper.selection.start.paragraph.associatedCell.ownerRow.combineWidget(this.owner) as TableRowWidget, this.documentHelper.selection.start, this.documentHelper.selection.end, cellFormat);
+        this.documentHelper.selection.start.paragraph.associatedCell.ownerTable.combineWidget(this.documentHelper.owner.docxRenderer.viewer);
+        this.applyCellMarginValue(this.documentHelper.selection.start.paragraph.associatedCell.ownerRow.combineWidget(this.documentHelper.owner.docxRenderer.viewer) as TableRowWidget, this.documentHelper.selection.start, this.documentHelper.selection.end, cellFormat);
         this.documentHelper.owner.editorModule.reLayout(this.documentHelper.selection, false);
         if (!isNullOrUndefined(this.documentHelper.owner.editorHistoryModule.currentHistoryInfo)) {
             this.documentHelper.owner.editorHistoryModule.updateComplexHistory();

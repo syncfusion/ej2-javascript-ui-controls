@@ -424,7 +424,8 @@ export class WorkbookOpenClient {
         if (formulaStr) {
             const displayText: any = (cellWrapper as any).displayText || rawValue;
             if (formulaStr.indexOf('=[') !== 0) {
-                cellModel.formula = formulaStr.startsWith('=') ? formulaStr : '=' + formulaStr;
+                const formula: string = formulaStr.replace(/_xlfn\./g, '').replace(/_xlws\./g, '').replace(/_xlpm\./g, '');
+                cellModel.formula = formula.startsWith('=') ? formula : '=' + formula;
                 if (displayText) {
                     cellModel.value = String(displayText);
                 }

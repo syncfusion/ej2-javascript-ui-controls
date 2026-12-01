@@ -1,11 +1,10 @@
 import { ListView } from '@syncfusion/ej2-lists';
 import { Button, RadioButton } from '@syncfusion/ej2-buttons';
 import { createElement, L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { DocumentHelper, TabStopListInfo } from '../viewer';
+import { DocumentHelper } from '../viewer';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
-import { HelperMethods } from '../editor/editor-helper';
-import { TabJustification, TabLeader } from '../../base/types';
-import { WTabStop } from '../format/paragraph-format';
+import { TabJustification, TabLeader, TabStopListInfo, WTabStop } from '@syncfusion/ej2-docx-renderer';
+import { HelperMethods } from '../index';
 
 export class TabDialog {
     /**
@@ -375,7 +374,6 @@ export class TabDialog {
         this.decimalRadioBtn = <HTMLInputElement>createElement('input', {
             attrs: { 'type': 'radiobutton' }
         });
-
 
         this.leftDiv.appendChild(this.leftRadioBtn);
         this.decimalDiv.appendChild(this.decimalRadioBtn);

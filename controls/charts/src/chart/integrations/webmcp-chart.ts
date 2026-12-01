@@ -19,7 +19,6 @@ import {
     RemoveChartAxisArgs,
     RemoveChartPointsArgs,
     ResetChartZoomArgs,
-    UpdateChartArgs,
     UpdateChartPointArgs,
     UpdateChartSeriesArgs,
     WebMcpTool,
@@ -46,7 +45,7 @@ const outputSchema: object = {
  */
 const webMcpTools: WebMcpTool[] = [
     {
-        name: 'inspectChart',
+        name: 'getInfo',
         description:
             'Returns the current Chart configuration and series information.',
         inputSchema: {
@@ -96,7 +95,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'addChartSeries',
+        name: 'addSeries',
         description: 'Adds one or more series to the Chart.',
         inputSchema: {
             type: 'object',
@@ -116,7 +115,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'removeChartSeries',
+        name: 'removeSeries',
         description: 'Removes a series from the Chart.',
         inputSchema: {
             type: 'object',
@@ -136,7 +135,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'clearChartSeries',
+        name: 'clearSeries',
         description: 'Removes all series from the Chart.',
         inputSchema: {
             type: 'object',
@@ -150,7 +149,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'updateChartAnnotation',
+        name: 'updateAnnotation',
         description: 'Updates an existing Chart annotation.',
         inputSchema: {
             type: 'object',
@@ -174,7 +173,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'showChartTooltip',
+        name: 'showTooltip',
         description: 'Displays the Chart Tooltip.',
         inputSchema: {
             type: 'object',
@@ -201,7 +200,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'showChartCrosshair',
+        name: 'showCrosshair',
         description: 'Displays the Chart crosshair.',
         inputSchema: {
             type: 'object',
@@ -224,7 +223,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'exportChart',
+        name: 'export',
         description: 'Exports the Chart to a file format. **Supported formats:** `PNG`, `JPEG`, `SVG`, `PDF`, `XLSX`, `CSV`.',
         inputSchema: {
             type: 'object',
@@ -250,7 +249,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'printChart',
+        name: 'print',
         description: 'Prints the Chart.',
         inputSchema: {
             type: 'object',
@@ -269,7 +268,7 @@ const webMcpTools: WebMcpTool[] = [
     },
 
     {
-        name: 'updateChartDataSource',
+        name: 'updateDataSource',
         description:
             'Updates the Chart data source or series data source.',
         inputSchema: {
@@ -311,7 +310,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'toggleChartSeriesVisibility',
+        name: 'setSeriesVisibility',
         description: 'Shows or hides a Chart series.',
         inputSchema: {
             type: 'object',
@@ -335,7 +334,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'configureChartZoom',
+        name: 'setZoom',
         description: 'Updates Chart zoom settings.',
         inputSchema: {
             type: 'object',
@@ -373,7 +372,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'resetChartZoom',
+        name: 'resetZoom',
         description: 'Resets Chart zoom settings.',
         inputSchema: {
             type: 'object',
@@ -399,7 +398,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'selectChartPoints',
+        name: 'selectPoints',
         description: 'Selects Chart data points.',
         inputSchema: {
             type: 'object',
@@ -424,7 +423,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'clearChartSelection',
+        name: 'clearSelection',
         description: 'Clears all Chart selections.',
         inputSchema: {
             type: 'object',
@@ -438,7 +437,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'addChartAxis',
+        name: 'addAxis',
         description: 'Adds secondary axes to the Chart.',
         inputSchema: {
             type: 'object',
@@ -459,7 +458,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'updateChartAxis',
+        name: 'updateAxis',
         description:
             'Updates Chart axis properties.',
         inputSchema: {
@@ -488,7 +487,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'updateChartTitle',
+        name: 'updateTitle',
         description: 'Updates the Chart title and subtitle.',
         inputSchema: {
             type: 'object',
@@ -513,7 +512,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'hideChartTooltip',
+        name: 'hideTooltip',
         description: 'Hides the currently displayed chart tooltip.',
         inputSchema: {
             type: 'object',
@@ -527,7 +526,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'hideChartCrosshair',
+        name: 'hideCrosshair',
         description: 'Hides the currently displayed chart crosshair.',
         inputSchema: {
             type: 'object',
@@ -542,25 +541,7 @@ const webMcpTools: WebMcpTool[] = [
     },
 
     {
-        name: 'updateChartProperties',
-        description:
-            'Updates supported Chart properties.',
-        inputSchema: {
-            type: 'object',
-            properties: {
-                properties: {
-                    type: 'object',
-                    minProperties: 1,
-                    description: 'Supported Chart properties to apply.'
-                }
-            },
-            required: ['properties']
-        },
-        outputSchema,
-        annotations: { readOnlyHint: false, untrustedContentHint: false }
-    },
-    {
-        name: 'updateChartSeries',
+        name: 'updateSeries',
         description:
             'Updates properties of an existing Chart series.',
         inputSchema: {
@@ -575,7 +556,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'updateChartPoint',
+        name: 'updatePoint',
         description: 'Updates a data point in a Chart series.',
         inputSchema: {
             type: 'object',
@@ -590,7 +571,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'appendChartData',
+        name: 'appendData',
         description: 'Adds data records to a Chart series and optionally limits the number of retained records.',
         inputSchema: {
             type: 'object',
@@ -605,7 +586,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'removeChartPoints',
+        name: 'removePoints',
         description: 'Removes data points from a Chart series.',
         inputSchema: {
             type: 'object',
@@ -620,7 +601,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'getChartPoint',
+        name: 'getPoint',
         description: 'Returns information about a specific Chart point.',
         inputSchema: {
             type: 'object',
@@ -635,7 +616,7 @@ const webMcpTools: WebMcpTool[] = [
     },
 
     {
-        name: 'getSelectedChartData',
+        name: 'getSelectedData',
         description: 'Returns the currently selected Chart data points.',
         inputSchema: { type: 'object', properties: {}, required: [] },
         outputSchema,
@@ -643,21 +624,21 @@ const webMcpTools: WebMcpTool[] = [
     },
 
     {
-        name: 'getChartAxes',
+        name: 'getAxes',
         description: 'Returns Chart axis information.',
         inputSchema: { type: 'object', properties: {}, required: [] },
         outputSchema,
         annotations: { readOnlyHint: true, untrustedContentHint: true }
     },
     {
-        name: 'getChartIndicators',
+        name: 'getIndicators',
         description: 'Returns configured Chart indicators.',
         inputSchema: { type: 'object', properties: {}, required: [] },
         outputSchema,
         annotations: { readOnlyHint: true, untrustedContentHint: true }
     },
     {
-        name: 'getChartStriplines',
+        name: 'getStriplines',
         description: 'Returns Chart stripline information.',
         inputSchema: {
             type: 'object',
@@ -675,7 +656,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: true, untrustedContentHint: true }
     },
     {
-        name: 'removeChartAxis',
+        name: 'removeAxis',
         description: 'Removes a secondary Chart axis.',
         inputSchema: {
             type: 'object',
@@ -691,14 +672,14 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'getChartAnnotations',
+        name: 'getAnnotations',
         description: 'Returns all Chart annotations.',
         inputSchema: { type: 'object', properties: {}, required: [] },
         outputSchema,
         annotations: { readOnlyHint: true, untrustedContentHint: true }
     },
     {
-        name: 'addChartAnnotation',
+        name: 'addAnnotation',
         description: 'Adds one or more annotations to the Chart.',
         inputSchema: {
             type: 'object',
@@ -711,7 +692,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'removeChartAnnotation',
+        name: 'removeAnnotation',
         description: 'Removes a Chart annotation.',
         inputSchema: {
             type: 'object',
@@ -724,7 +705,7 @@ const webMcpTools: WebMcpTool[] = [
         annotations: { readOnlyHint: false, untrustedContentHint: false }
     },
     {
-        name: 'animateChart',
+        name: 'animate',
         description: 'Starts Chart animation with an optional duration in milliseconds (defaults to 1000 ms).',
         inputSchema: {
             type: 'object',
@@ -750,7 +731,7 @@ const webMcpTools: WebMcpTool[] = [
         }
     },
     {
-        name: 'getChartLegend',
+        name: 'getLegend',
         description: 'Returns Chart legend information.',
         inputSchema: {
             type: 'object',
@@ -775,6 +756,12 @@ export class WebMcpChart {
     }
 
     private addEventListener(): void {
+        // The parent's local observer is destroyed when the component is destroyed, and a
+        // Component.dataBind call can re-inject the module on an instance that is already
+        // destroyed. Binding then throws inside the observer, so skip the registration.
+        if (this.parent.isDestroyed) {
+            return;
+        }
         this.parent.on(webMcpGetTools, this.getTools, this);
         this.parent.on(webMcpRegisterTools, this.registerTools, this);
     }
@@ -810,8 +797,32 @@ export class WebMcpChart {
      * @returns {WebMcpTool} - The copy of tool.
      */
     private createExecutableToolCopy(tool: WebMcpTool): WebMcpTool {
-        const copy: WebMcpTool = JSON.parse(JSON.stringify(tool)) as WebMcpTool;
-        copy.execute = this.createBuiltInExecuteHandler(tool.name);
+        let inputSchemaCopy: any = tool.inputSchema;
+        let outputSchemaCopy: any = tool.outputSchema;
+        if (tool.inputSchema) {
+            try {
+                inputSchemaCopy = JSON.parse(JSON.stringify(tool.inputSchema));
+            } catch (e) {
+                // If JSON serialization fails, use original
+                inputSchemaCopy = tool.inputSchema;
+            }
+        }
+        if (tool.outputSchema) {
+            try {
+                outputSchemaCopy = JSON.parse(JSON.stringify(tool.outputSchema));
+            } catch (e) {
+                // If JSON serialization fails, use original
+                outputSchemaCopy = tool.outputSchema;
+            }
+        }
+        const copy: WebMcpTool = {
+            name: tool.name,
+            description: tool.description,
+            inputSchema: inputSchemaCopy,
+            outputSchema: outputSchemaCopy,
+            annotations: tool.annotations,
+            execute: this.createBuiltInExecuteHandler(tool.name)
+        };
         return copy;
     }
     private createBuiltInExecuteHandler(command: string): (input: object) => Promise<WebMcpToolResponse> {
@@ -959,113 +970,110 @@ export class WebMcpChart {
                 }
             }
             switch (baseCommand) {
-            case 'inspectChart':
+            case 'getInfo':
                 return this.handleInspectChart(args as { includeSeries?: boolean });
 
             case 'getSeriesData':
                 return this.handleGetSeriesData(args as { seriesIndex: number; maxPoints?: number; includeHiddenPoints?: boolean });
 
-            case 'addChartSeries':
+            case 'addSeries':
                 return this.handleAddChartSeries(args as { series: SeriesModel[] });
 
-            case 'removeChartSeries':
+            case 'removeSeries':
                 return this.handleRemoveChartSeries(args as { seriesIndex: number });
 
-            case 'clearChartSeries':
+            case 'clearSeries':
                 return this.handleClearChartSeries();
 
-            case 'updateChartAnnotation':
+            case 'updateAnnotation':
                 return this.handleUpdateChartAnnotation(args as { annotationIndex: number; content: string });
 
-            case 'showChartTooltip':
+            case 'showTooltip':
                 return this.handleShowChartTooltip(args as { x: number | string; y: number; isPoint?: boolean });
 
-            case 'showChartCrosshair':
+            case 'showCrosshair':
                 return this.handleShowChartCrosshair(args as { x: number; y: number });
 
-            case 'exportChart':
+            case 'export':
                 return this.handleExportChart(args as { type: ExportType; fileName: string });
 
-            case 'printChart':
+            case 'print':
                 return this.handlePrintChart(args as { elementIds?: string | string[] });
 
-            case 'updateChartDataSource':
+            case 'updateDataSource':
                 return this.handleUpdateChartDataSource(
                     args as { dataSource?: Object[]; series?: { index: number; dataSource: Object[] }[] }
                 );
 
-            case 'updateChartProperties':
-                return this.handleUpdateChart(args as UpdateChartArgs);
-
-            case 'updateChartSeries':
+            case 'updateSeries':
                 return this.handleUpdateChartSeries(args as UpdateChartSeriesArgs);
 
-            case 'updateChartPoint':
+            case 'updatePoint':
                 return this.handleUpdateChartPoint(args as UpdateChartPointArgs);
 
-            case 'appendChartData':
+            case 'appendData':
                 return this.handleAppendChartData(args as AppendChartDataArgs);
 
-            case 'removeChartPoints':
+            case 'removePoints':
                 return this.handleRemoveChartPoints(args as RemoveChartPointsArgs);
 
-            case 'getChartPoint':
+            case 'getPoint':
                 return this.handleGetChartPoint(args as ChartPointArgs);
 
-            case 'getSelectedChartData':
+            case 'getSelectedData':
                 return this.handleGetSelectedChartData();
-            case 'getChartLegend':
+            case 'getLegend':
                 return this.handleGetChartLegend();
-            case 'getChartAxes':
+            case 'getAxes':
                 return this.handleGetChartAxes();
-            case 'getChartIndicators':
+            case 'getIndicators':
                 return this.handleGetChartIndicators();
-            case 'getChartStriplines':
+            case 'getStriplines':
                 return this.handleGetChartStriplines(args as GetChartStriplinesArgs);
 
-            case 'removeChartAxis':
+            case 'removeAxis':
                 return this.handleRemoveChartAxis(args as RemoveChartAxisArgs);
 
-            case 'getChartAnnotations':
+            case 'getAnnotations':
                 return this.handleGetChartAnnotations();
 
-            case 'addChartAnnotation':
+            case 'addAnnotation':
                 return this.handleAddChartAnnotation(args as AddChartAnnotationArgs);
 
-            case 'removeChartAnnotation':
+            case 'removeAnnotation':
                 return this.handleRemoveChartAnnotation(args as RemoveChartAnnotationArgs);
 
-            case 'toggleChartSeriesVisibility':
+            case 'setSeriesVisibility':
                 return this.handleToggleChartSeriesVisibility(args as { seriesIndex: number; visible: boolean });
 
-            case 'configureChartZoom':
+            case 'setZoom':
                 return this.handleConfigureChartZoom(args as ConfigureChartZoomArgs);
 
-            case 'resetChartZoom':
+            case 'resetZoom':
                 return this.handleResetChartZoom(args as ResetChartZoomArgs);
 
-            case 'selectChartPoints':
+            case 'selectPoints':
                 return this.handleSelectChartPoints(args as { indexes: IndexesModel[]; selectionMode?: string });
 
-            case 'clearChartSelection':
+            case 'clearSelection':
                 return this.handleClearChartSelection();
 
-            case 'addChartAxis':
+            case 'addAxis':
                 return this.handleAddChartAxis(args as { axes: AxisModel[] });
 
-            case 'updateChartAxis':
+            case 'updateAxis':
                 return this.handleUpdateChartAxis(args as { axis: 'x' | 'y'; axisName?: string; properties: { [key: string]: any } });
 
-            case 'updateChartTitle':
+            case 'updateTitle':
                 return this.handleUpdateChartTitle(args as { title: string; subTitle?: string });
 
-            case 'hideChartTooltip':
+            case 'hideTooltip':
                 return this.handleHideChartTooltip();
 
-            case 'hideChartCrosshair':
+            case 'hideCrosshair':
                 return this.handleHideChartCrosshair();
 
-            case 'animateChart':
+            case 'animate':
                 return this.handleAnimateChart(args as { duration?: number; seriesIndexes?: number[] });
 
             default:
@@ -1290,19 +1298,40 @@ export class WebMcpChart {
             throw new Error('content must be a string.');
         }
 
-        if (!chart.annotationModule) {
-            throw new Error('The annotation module is not enabled.');
-        }
-
-        chart.setAnnotationValue(args.annotationIndex, SanitizeHtmlHelper.sanitize(args.content));
-
-        return this.success(
+        const content: string = SanitizeHtmlHelper.sanitize(args.content);
+        const response: WebMcpToolResponse = this.success(
             {
                 annotationIndex: args.annotationIndex,
                 contentUpdated: true
             },
             'Chart annotation updated successfully.'
         );
+        if (chart.annotationModule) {
+            chart.setAnnotationValue(args.annotationIndex, content);
+            return response;
+        }
+        const annotation: any = chart.annotations[args.annotationIndex];
+        if (!isNullOrUndefined(annotation.content)) {
+            // The Annotation module was removed from the module loader, so a refresh cannot
+            // restore it. Update the content anyway and report the missing module.
+            annotation.content = content;
+            throw new Error('The annotation module is not enabled. Call Chart.Inject(Annotation).');
+        }
+        // The Annotation module loads on refresh once an annotation has content.
+        // Update the existing annotation instance rather than replacing the collection,
+        // because rebuilding the collection re-creates the complex child properties.
+        const previousContent: string = annotation.content;
+        annotation.content = content;
+        try {
+            chart.refresh();
+        } catch (error) {
+            annotation.content = previousContent;
+            throw error;
+        }
+        if (!chart.annotationModule) {
+            throw new Error('The annotation module is not enabled. Call Chart.Inject(Annotation).');
+        }
+        return response;
     }
 
     private handleShowChartTooltip(args: { x: number | string; y: number; isPoint?: boolean }): WebMcpToolResponse {
@@ -1465,88 +1494,6 @@ export class WebMcpChart {
         );
     }
 
-    private handleUpdateChart(args: UpdateChartArgs): WebMcpToolResponse {
-        const chart: Chart = this.getActiveChart();
-        this.validateProperties(args.properties, 'properties');
-        const allowedProperties: string[] = [
-            'title',
-            'subTitle',
-            'titleStyle',
-            'subTitleStyle',
-            'width',
-            'height',
-            'background',
-            'backgroundImage',
-            'theme',
-            'margin',
-            'border',
-            'chartArea',
-            'primaryXAxis',
-            'primaryYAxis',
-            'rows',
-            'columns',
-            'axes',
-            'annotations',
-            'tooltip',
-            'crosshair',
-            'legendSettings',
-            'zoomSettings',
-            'selectionMode',
-            'highlightMode',
-            'selectedDataIndexes',
-            'isMultiSelect',
-            'enableAnimation',
-            'animationMode',
-            'enableCanvas',
-            'enableExport',
-            'allowExport',
-            'enableAutoIntervalOnBothAxis',
-            'enableSideBySidePlacement',
-            'enableRtl',
-            'locale',
-            'currencyCode',
-            'useGroupingSeparator',
-            'description',
-            'tabIndex',
-            'highlightColor',
-            'highlightPattern',
-            'selectionPattern',
-            'indicators',
-            'rangeColorSettings'
-        ];
-        const updatedProperties: string[] = this.validateAllowedProperties(args.properties, allowedProperties, 'Chart');
-        const properties: { [key: string]: any } = this.cloneProperties(args.properties);
-        if (!isNullOrUndefined(properties.title)) {
-            this.validateString(properties.title, 'title', 500, true);
-            properties.title = SanitizeHtmlHelper.sanitize(properties.title as string);
-        }
-        if (!isNullOrUndefined(properties.subTitle)) {
-            this.validateString(properties.subTitle, 'subTitle', 500, true);
-            properties.subTitle = SanitizeHtmlHelper.sanitize(properties.subTitle as string);
-        }
-        if (Array.isArray(properties.annotations)) {
-            properties.annotations = properties.annotations.map((annotation: { [key: string]: any }): Object => {
-                const copy: { [key: string]: any } = { ...annotation };
-                if (typeof copy.content === 'string') {
-                    copy.content = SanitizeHtmlHelper.sanitize(copy.content);
-                }
-                return copy;
-            });
-        }
-        if (Array.isArray(properties.indicators)) {
-            properties.indicators = properties.indicators.map((indicator: { [key: string]: any }): Object => {
-                const copy: { [key: string]: any } = { ...indicator };
-                if (typeof copy.seriesName === 'string') {
-                    copy.seriesName = SanitizeHtmlHelper.sanitize(copy.seriesName);
-                }
-                return copy;
-            });
-        }
-        const response: WebMcpToolResponse = this.success({ updatedProperties }, 'Chart configuration updated successfully.');
-        chart.setProperties(properties, true);
-        chart.refresh();
-        return response;
-    }
     private handleUpdateChartSeries(args: UpdateChartSeriesArgs): WebMcpToolResponse {
         const chart: Chart = this.getActiveChart();
         this.validateIndex(args.seriesIndex, chart.series.length, 'seriesIndex');
@@ -1933,9 +1880,10 @@ export class WebMcpChart {
         this.validateObjectArray(args.annotations, 'annotations');
         const annotations: Object[] = this.cloneProperties(args.annotations);
         for (const annotation of annotations as { [key: string]: any }[]) {
-            if (typeof annotation.content === 'string') {
-                annotation.content = SanitizeHtmlHelper.sanitize(annotation.content);
+            if (typeof annotation.content !== 'string' || annotation.content.length === 0) {
+                throw new Error('Each annotation requires a non-empty content string.');
             }
+            annotation.content = SanitizeHtmlHelper.sanitize(annotation.content);
         }
         const existingAnnotations: Object[] = chart.annotations.map((annotation: any): Object => this.serializeAnnotation(annotation));
         const response: WebMcpToolResponse = this.success(
@@ -1946,7 +1894,14 @@ export class WebMcpChart {
             'Chart annotations added successfully.'
         );
         chart.setProperties({ annotations: [...existingAnnotations, ...annotations] }, true);
-        chart.refresh();
+        try {
+            chart.refresh();
+        } catch (error) {
+            // Restore the previous annotations so the chart and its tools stay usable.
+            chart.setProperties({ annotations: existingAnnotations }, true);
+            chart.refresh();
+            throw error;
+        }
         return response;
     }
     private handleRemoveChartAnnotation(args: RemoveChartAnnotationArgs): WebMcpToolResponse {

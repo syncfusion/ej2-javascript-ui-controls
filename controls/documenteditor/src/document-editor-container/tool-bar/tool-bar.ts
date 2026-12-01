@@ -5,8 +5,7 @@ import { DocumentEditorContainer } from '../document-editor-container';
 import { DropDownButton, MenuEventArgs, ItemModel, DropDownButtonModel } from '@syncfusion/ej2-splitbuttons';
 import { DocumentEditor } from '../../document-editor/document-editor';
 import { hideSpinner, DialogUtility } from '@syncfusion/ej2-popups';
-import { ToolbarItem, BeforeFileOpenArgs } from '../../document-editor/base';
-import { XmlHttpRequestHandler, beforePaneSwitchEvent, toolbarClickEvent, beforeFileOpenEvent } from '../../document-editor/base/index';
+import { XmlHttpRequestHandler, ToolbarItem, BeforeFileOpenArgs, toolbarClickEvent, beforePaneSwitchEvent, beforeFileOpenEvent } from '../../document-editor/base/index';
 import { CustomToolbarItemModel } from '../../document-editor/base/events-helper';
 import { ProtectionType, SectionBreakType } from './../../index';
 import { ListView, SelectEventArgs as ListSelectEventArgs } from '@syncfusion/ej2-lists';
@@ -988,7 +987,7 @@ export class Toolbar implements IToolbarHandler {
             this.toolbar.removeItems(element.parentElement);
         } else if (element) {
             if (!isNullOrUndefined(this.documentEditor) && (this.documentEditor.isReadOnly ||
-                this.documentEditor.documentHelper.isDocumentProtected)) {
+                this.documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected)) {
                 enable = this.documentEditor.documentHelper.isCommentOnlyMode || !this.documentEditor.isReadOnlyMode;
             }
             this.toolbar.enableItems(element.parentElement, enable);
@@ -1104,8 +1103,8 @@ export class Toolbar implements IToolbarHandler {
                 }
                 classList(this.propertiesPaneButton.element.parentElement, !enable ? ['e-de-overlay'] : [], !enable ? [] : ['e-de-overlay']);
             }
-            const protectionType: ProtectionType = this.documentEditor.documentHelper.protectionType;
-            if (enable || (this.documentEditor.documentHelper.isDocumentProtected &&
+            const protectionType: ProtectionType = this.documentEditor.documentHelper.owner.docxRenderer.protectionType;
+            if (enable || (this.documentEditor.documentHelper.owner.docxRenderer.isDocumentProtected &&
                 (protectionType === 'FormFieldsOnly' || protectionType === 'CommentsOnly'))) {
                 this.enableDisableUndoRedo();
             }

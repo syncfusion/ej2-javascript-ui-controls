@@ -233,6 +233,7 @@ export const defaultLocale: object = {
     Update: 'Update',
     ExcelXlsx: 'Microsoft Excel',
     ExcelXls: 'Microsoft Excel 97-2003',
+    ExcelXlsb: 'Microsoft Excel Binary Workbook',
     CSV: 'Comma-separated values',
     FormulaBar: 'Formula Bar',
     Sort: 'Sort',

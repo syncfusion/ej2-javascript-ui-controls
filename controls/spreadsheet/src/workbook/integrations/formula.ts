@@ -1355,6 +1355,22 @@ export class WorkbookFormula {
     private updateFormula(
         args: InsertDeleteEventArgs, cell: CellModel, row: number, col: number, sheetIdx: number, otherSheet?: boolean,
         formulaSheet?: SheetModel): void {
+        if (args.isInsert && args.formulaChanges) {
+            const count: number = args.endIndex - args.startIndex + 1;
+            const change: { sheetId: number; row: number; col: number; formula: string } = args.formulaChanges.find(
+                (item: { sheetId: number; row: number; col: number; formula: string }): boolean =>
+                    item.sheetId === (formulaSheet || args.sheet).id &&
+                    item.row === (!otherSheet && args.modelType === 'Row' && row >= args.startIndex ? row + count : row) &&
+                    item.col === (!otherSheet && args.modelType === 'Column' && col >= args.startIndex ? col + count : col)
+            );
+            if (change) {
+                cell.formula = change.formula;
+                if (this.parent.calculationMode === 'Automatic') {
+                    cell.value = null;
+                }
+                return;
+            }
+        }
         let ref: string; let pVal: string; let index: number[]; let updated: boolean; let isRangeFormula: boolean;
         const containAlphabetAndDigit: RegExp = new RegExp(/^(?=.*[a-zA-Z])(?=.*\d)/g); let isValidCellReference: boolean; let isFullColumn: boolean;
         if (cell.formula && cell.formula.includes('UNIQUE') && cell.value !== '#SPILL!' && row !== undefined) {
@@ -1418,7 +1434,18 @@ export class WorkbookFormula {
                 }
             });
             if (cell.formula !== newFormula) {
+                const prevFormula: string = cell.formula;
                 cell.formula = newFormula;
+
+                if (args.isDelete) {
+                    if (!args.formulaChanges) {
+                        args.formulaChanges = [];
+                    }
+                    const formulaChanges: { sheetId: number; row: number; col: number; formula: string }[] = args.formulaChanges;
+                    formulaChanges.push({
+                        sheetId: (formulaSheet || args.sheet).id, row: row, col: col, formula: prevFormula
+                    });
+                }
 
                 const isManualInsertOrDelete: boolean = this.parent.calculationMode === 'Manual' && (args.isInsert || args.isDelete);
                 const formulaStr: string = (cell.formula || '').toUpperCase();

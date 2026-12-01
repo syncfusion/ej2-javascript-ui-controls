@@ -11,6 +11,7 @@ import { Column, ColumnModel } from '@syncfusion/ej2-grids';
 import { Toolbar } from '@syncfusion/ej2-navigations';
 import { IAxisSet, PivotEngine } from '../../base/engine';
 import { OlapEngine } from '../../base/olap/engine';
+import { PivotUtil } from '../../base/util';
 
 /**
  * Module for GroupingBar rendering
@@ -138,8 +139,7 @@ export class GroupingBar implements IAction {
             this.groupingChartTable.classList.remove(cls.GRID_GROUPING_BAR_CLASS);
             this.groupingChartTable.querySelector('.' + cls.GROUP_ROW_CLASS).classList.add(cls.GROUP_CHART_ROW);
             this.groupingChartTable.querySelector('.' + cls.GROUP_ROW_CLASS).classList.remove(cls.GROUP_PIVOT_ROW);
-            if (this.parent.chartSettings.enableMultipleAxis && this.parent.chartSettings.chartSeries &&
-                ['Pie', 'Pyramid', 'Doughnut', 'Funnel'].indexOf(this.parent.chartSettings.chartSeries.type) < 0) {
+            if (PivotUtil.isMultiAxisChart(this.parent.chartSettings)) {
                 this.groupingChartTable.querySelector('.' + cls.GROUP_VALUE_CLASS).classList.add(cls.GROUP_CHART_MULTI_VALUE);
             } else {
                 this.groupingChartTable.querySelector('.' + cls.GROUP_VALUE_CLASS).classList.add(cls.GROUP_CHART_VALUE);

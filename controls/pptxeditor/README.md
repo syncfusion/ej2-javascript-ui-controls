@@ -82,7 +82,11 @@ The PPTX Editor control is also offered in the following list of frameworks.
 * Slideshow mode - Present slides in full-screen mode for a seamless presentation experience.
 * Speaker notes - View presentation notes alongside slides to assist during reviews and presentations.
 * Print support - Print presentations directly from the PPTX Editor.
-* Export support - Save and export presentations in PowerPoint (.pptx) format.
+* Export support - Download the original presentation in its source format: `.pptx`, `.pptm`, `.potx`, or `.potm`.
+
+The Open file picker accepts all four formats. File → Export and `download()`
+preserve the original file bytes and extension; they do not convert formats.
+Macro-enabled files remain opaque: the editor never executes their macros.
 
 ## Resources
 

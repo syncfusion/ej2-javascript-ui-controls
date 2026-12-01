@@ -58,7 +58,7 @@ export class WorkbookInsert {
             }
         }
         const eventArgs: InsertDeleteEventArgs = { model: model, index: index, modelType: args.modelType, insertType: args.insertType,
-            cancel: false, isUndoRedo: args.isUndoRedo };
+            cancel: false, isUndoRedo: args.isUndoRedo, filterPredicates: args.filterPredicates, filterRange: args.filterRange };
         const actionArgs: ActionEventArgs = { eventArgs: eventArgs, action: 'insert' };
         const isSuspended: boolean = this.parent.paintSuspendCount > 0;
         if (args.isAction) {
@@ -70,7 +70,7 @@ export class WorkbookInsert {
             eventArgs.isAction = args.isAction;
         }
         const insertArgs: InsertDeleteEventArgs = { startIndex: index, endIndex: index + model.length - 1, modelType: args.modelType, sheet:
-            args.model, isInsert: true };
+            args.model, isInsert: true, formulaChanges: args.formulaChanges };
         if (args.modelType === 'Row') {
             if (args.checkCount !== undefined && args.model.rows && args.checkCount === args.model.rows.length) {
                 return;
@@ -317,12 +317,12 @@ export class WorkbookInsert {
             this.parent.notify(
                 refreshClipboard,
                 { start: startIndex, end: endIndex, modelType: args.modelType, model: args.model, isInsert: true });
-            eventArgs.activeSheetIndex = getSheetIndex(this.parent, args.model.name);
             if (this.parent.chartColl && this.parent.chartColl.length) {
                 this.parent.notify(refreshChart, { range: getRangeIndexes(args.model.selectedRange) });
             }
         };
         if (args.modelType !== 'Sheet') {
+            eventArgs.activeSheetIndex = getSheetIndex(this.parent, args.model.name);
             if (!isSuspended) {
                 postInsertUIWork();
             } else {

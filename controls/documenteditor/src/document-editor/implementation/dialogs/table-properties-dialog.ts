@@ -1,16 +1,19 @@
 import { Dialog } from '@syncfusion/ej2-popups';
 import { createElement, isNullOrUndefined, L10n } from '@syncfusion/ej2-base';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
-import { WTableFormat, WRowFormat, WCellFormat, WParagraphFormat } from '../format/index';
-import { TableAlignment, WidthType, HeightType, CellVerticalAlignment } from '../../base/types';
-import { Selection } from '../index';
+import {
+    CellVerticalAlignment, HeightType, TableAlignment, TableCellWidget, TableRowWidget,
+    TableWidget, WCellFormat, WParagraphFormat, WRowFormat, WTableFormat, WidthType
+} from '@syncfusion/ej2-docx-renderer';
+
+import { HelperMethods, Selection } from '../index';
 import { CheckBox, RadioButton, ChangeArgs } from '@syncfusion/ej2-buttons';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { Tab, TabItemModel } from '@syncfusion/ej2-navigations';
 import { SelectionRowFormat, SelectionTableFormat, SelectionCellFormat } from '../index';
-import { TableWidget, TableCellWidget, TableRowWidget } from '../viewer/page';
+
 import { classList } from '@syncfusion/ej2-base';
-import { HelperMethods } from '../editor/editor-helper';
+
 import { EditorHistory } from '../editor-history/index';
 import { TextPosition } from '../selection';
 import { DocumentHelper } from '../viewer';
@@ -54,7 +57,6 @@ export class TablePropertiesDialog {
     public titleTextBox: TextBox;
     public descriptionTextBox: TextBox;
     private altTab: HTMLDivElement;
-
 
     private hasTableWidth: boolean = false;
     private hasCellWidth: boolean = false;
@@ -338,7 +340,7 @@ export class TablePropertiesDialog {
                     const tableWidth: number = this.documentHelper.selection.start.paragraph.associatedCell.ownerTable.getTableClientWidth(containerWidth);
                     this.tableFormat.preferredWidthType = 'Percent';
                     /* eslint-disable-next-line max-len */
-                    this.tableFormat.preferredWidth = tableWidth / HelperMethods.convertPixelToPoint(this.documentHelper.owner.viewer.clientArea.width) * 100;
+                    this.tableFormat.preferredWidth = tableWidth / HelperMethods.convertPixelToPoint(this.documentHelper.owner.docxRenderer.viewer.clientArea.width) * 100;
                 }
             }
         }
@@ -422,7 +424,7 @@ export class TablePropertiesDialog {
         table.buildTableColumns();
         table.isGridUpdated = true;
         this.documentHelper.selection.owner.isLayoutEnabled = true;
-        this.documentHelper.layout.reLayoutTable(table);
+        this.documentHelper.owner.docxRenderer.layout.reLayoutTable(table);
         this.documentHelper.owner.editorModule.reLayout(this.documentHelper.selection);
         this.documentHelper.owner.editorModule.updateSelectionTextPosition(true);
         const history: EditorHistory = this.documentHelper.owner.editorHistoryModule;
@@ -744,7 +746,7 @@ export class TablePropertiesDialog {
     public onTableWidthTypeChange(): void {
         let value: number;
         //const table: TableWidget = this.documentHelper.selection.start.paragraph.associatedCell.ownerTable;
-        const width: number = HelperMethods.convertPixelToPoint(this.documentHelper.owner.viewer.clientArea.width);
+        const width: number = HelperMethods.convertPixelToPoint(this.documentHelper.owner.docxRenderer.viewer.clientArea.width);
         if (this.tableWidthType.value === 'Percent' && this.documentHelper.selection.tableFormat.preferredWidthType !== 'Percent') {
             value = this.tableWidthBox.value / width * 100;
             this.formatNumericTextBox(this.tableWidthBox, 'Percent', value);
@@ -806,7 +808,7 @@ export class TablePropertiesDialog {
         if (isNullOrUndefined(tableFormat.preferredWidth)) {
             this.preferCheckBox.indeterminate = true;
             const startTable: TableWidget = this.documentHelper.selection.start.paragraph.associatedCell.ownerTable;
-            const table: TableWidget = startTable.combineWidget(this.documentHelper.owner.viewer) as TableWidget;
+            const table: TableWidget = startTable.combineWidget(this.documentHelper.owner.docxRenderer.viewer) as TableWidget;
             preferredWidth = table.tableFormat.preferredWidth;
         } else {
             this.preferCheckBox.checked = tableHasWidth;

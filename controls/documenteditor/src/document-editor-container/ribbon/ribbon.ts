@@ -1,7 +1,7 @@
 import { DocumentEditorContainer } from '../document-editor-container';
 import { getInstance, L10n, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { Ribbon as EJ2Ribbon, RibbonTabModel, RibbonGroupModel, RibbonItemModel, RibbonFileMenu, RibbonColorPicker, RibbonGallery, RibbonContextualTab, RibbonKeyTip, BackStageMenuModel, RibbonBackstage, RibbonContextualTabSettingsModel } from '@syncfusion/ej2-ribbon';
-import { Dictionary, FileMenuItemType } from '../../document-editor/base/index';
+import { FileMenuItemType } from '../../document-editor/base/index';
 import { DocumentEditor } from '../../document-editor/document-editor';
 import { RibbonTabManager } from './ribbon-base/ribbon-tab-manager';
 import { RibbonContextualTabManager } from './ribbon-base/ribbon-contextual-tab-manager';
@@ -13,6 +13,7 @@ import { RibbonGroupInfo, RibbonItemInfo } from '../helper/ribbon-interfaces';
 import { IToolbarHandler } from '../helper/toolbar-handler';
 import { RibbonHelper } from '../helper/ribbon-helper';
 import { ComboBox } from '@syncfusion/ej2-dropdowns';
+import { Dictionary } from '@syncfusion/ej2-docx-renderer';
 
 /**
  * Ribbon class for DocumentEditorContainer

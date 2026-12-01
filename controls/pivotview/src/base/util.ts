@@ -21,6 +21,21 @@ import * as events from '../common/base/constant';
  */
 
 export class PivotUtil {
+    /**
+     * Returns true when the chart plots every value field on its own axis. Accumulation
+     * charts (Pie, Doughnut, Funnel, Pyramid) and Pareto plot a single measure even when
+     * `enableMultipleAxis` is enabled.
+     *
+     * @param {any} chartSettings - Specifies the chart settings.
+     * @returns {boolean} - Whether the chart is rendered with multiple value axes.
+     * @hidden
+     */
+    public static isMultiAxisChart(chartSettings: { enableMultipleAxis?: boolean, chartSeries?: { type?: string } }): boolean {
+        const type: string = chartSettings.chartSeries ? chartSettings.chartSeries.type : undefined;
+        return !!chartSettings.enableMultipleAxis &&
+            ['Pie', 'Pyramid', 'Doughnut', 'Funnel', 'Pareto'].indexOf(type) < 0;
+    }
+
     public static getType(value: string | number | Date): string {
         let val: string;
         const dateValue: Date = new Date(value as string | number);
@@ -40,6 +55,57 @@ export class PivotUtil {
     public static resetTime(date: Date): Date {
         date.setHours(0, 0, 0, 0);
         return date;
+    }
+
+    /**
+     * Assigns an instance id to a value field without raising a property-change notification.
+     *
+     * @param {IFieldOptions} field - The value field.
+     * @param {string} instanceId - The instance id to assign.
+     * @returns {void}
+     * @hidden
+     */
+    public static setInstanceIdSilently(field: IFieldOptions, instanceId: string): void {
+        if (!field || field.instanceId === instanceId) {
+            return;
+        }
+        const setter: (props: object, muteOnChange?: boolean) => void =
+            (field as IFieldOptions & { setProperties?: (props: object, muteOnChange?: boolean) => void }).setProperties;
+        if (typeof setter === 'function') {
+            setter.call(field, { instanceId: instanceId }, true);
+        } else {
+            field.instanceId = instanceId;
+        }
+    }
+
+    /**
+     * @param {Object} dataSourceSettings - The changed data-source settings.
+     * @param {Array | Object} dataSourceSettings.values - The changed value-field entries.
+     * @returns {boolean} Whether the update contains only generated value instance IDs.
+     * @hidden
+     */
+    public static isValueInstanceIdOnlyUpdate(dataSourceSettings: {
+        values?: IFieldOptions[] | { [key: string]: IFieldOptions };
+    }): boolean {
+        const settingsKeys: string[] = dataSourceSettings ? Object.keys(dataSourceSettings) : [];
+        if (settingsKeys.length !== 1 || settingsKeys[0] !== 'values' || !dataSourceSettings.values) {
+            return false;
+        }
+        const valueEntries: IFieldOptions[] | { [key: string]: IFieldOptions } = dataSourceSettings.values;
+        const values: IFieldOptions[] = Array.isArray(valueEntries) ? valueEntries :
+            Object.keys(valueEntries).map((key: string) => {
+                const descriptor: PropertyDescriptor = Object.getOwnPropertyDescriptor(valueEntries, key);
+                return descriptor ? descriptor.value as IFieldOptions : null;
+            });
+        return values.length > 0 && values.every((value: IFieldOptions) => {
+            if (!value) {
+                return false;
+            }
+            const changedField: IFieldOptions = (value as IFieldOptions & { properties?: IFieldOptions }).properties || value;
+            const changedProperties: string[] = Object.keys(changedField);
+            return changedProperties.length === 1 && changedProperties[0] === 'instanceId' &&
+                typeof changedField.instanceId === 'string' && changedField.instanceId !== '';
+        });
     }
 
     public static getClonedData(data: { [key: string]: Object }[]): { [key: string]: Object }[] {

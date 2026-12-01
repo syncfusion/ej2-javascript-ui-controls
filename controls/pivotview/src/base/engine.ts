@@ -346,6 +346,9 @@ export class PivotEngine {
                 this.data = (dataSource.dataSource as string[][]).map((innerArray: string[]) => [...innerArray]);
                 if (this.fieldList) {
                     this.data.shift();
+                    // CSV rows are copied on every render, so grouped columns added earlier are lost in the fresh copy.
+                    // Clear the grouping state so the groups are rebuilt instead of being treated as already applied.
+                    this.groupingFields = {};
                 }
             } else {
                 this.data = dataSource.dataSource;
@@ -7372,7 +7375,7 @@ export class PivotEngine {
             if (!valueField || !valueField.name) {
                 continue;
             }
-            valueField.instanceId = PivotUtil.getOrGenerateInstanceId(valueField, valueIndex);
+            PivotUtil.setInstanceIdSilently(valueField, PivotUtil.getOrGenerateInstanceId(valueField, valueIndex));
         }
         const instanceIdCounts: { [id: string]: number } = {};
         for (let valueIndex: number = 0; valueIndex < values.length; valueIndex++) {
@@ -7382,17 +7385,17 @@ export class PivotEngine {
                 instanceIdCounts[valueField.instanceId as string] = 1;
             } else {
                 instanceIdCounts[valueField.instanceId as string]++;
-                valueField.instanceId = valueField.instanceId + '_' + instanceIdCounts[valueField.instanceId as string];
+                PivotUtil.setInstanceIdSilently(
+                    valueField, valueField.instanceId + '_' + instanceIdCounts[valueField.instanceId as string]
+                );
             }
         }
         this.refreshValueInstanceFieldList();
     }
     /**
      * Validates the summary types configured on date-typed value fields. Only
-     * `Min`, `Max`, `Count` and `DistinctCount` are supported; any other type
-     * is coerced to `Count` (yielding an empty result per PIVOT-MINMAX-008) and
-     * recorded in `dateAggregateErrors` for the controls to raise through
-     * `actionFailure`.
+     * `Min`, `Max`, `Count` and `DistinctCount` are supported; any other type,
+     * including the model default `Sum`, falls back to `Count`.
      *
      * @returns {void}
      */
@@ -7404,22 +7407,14 @@ export class PivotEngine {
                 continue;
             }
             const field: IField = this.fieldList[valueField.name as string];
-            if (!this.isDateType(field.type as string) || !valueField.type) {
+            if (!this.isDateType(field.type as string)) {
                 continue;
             }
-            if (valueField.type === 'Sum') {
-                // 'Sum' is the model default and is never meaningful for dates; use
-                // Min so the initial render shows date values instead of empty cells.
-                valueField.type = 'Min';
-                continue;
-            }
-            const allowed: string[] = ['Min', 'Max', 'Count', 'DistinctCount'];
-            if (allowed.indexOf(valueField.type as string) === -1) {
-                const entry: IFieldOptions = (valueField as { [key: string]: Object }).properties ?
-                    ((valueField as { [key: string]: Object }).properties as IFieldOptions) : valueField;
-                this.dateAggregateErrors.push({ fieldName: valueField.name, type: entry.type });
-                // The type is kept as configured; getAggregateValue yields an empty
-                // result for it (PIVOT-MINMAX-008), rather than silently Counting.
+            // 'Sum' is the model default and is never meaningful for dates, and any other
+            // unsupported type is invalid; both fall back to the default 'Count'. Min, Max
+            // and DistinctCount are kept only when explicitly configured.
+            if (['Min', 'Max', 'Count', 'DistinctCount'].indexOf(valueField.type as string) === -1) {
+                valueField.type = 'Count';
             }
         }
     }

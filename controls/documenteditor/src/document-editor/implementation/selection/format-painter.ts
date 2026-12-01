@@ -1,13 +1,9 @@
 import { createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { DocumentEditor } from '../../document-editor';
-import { WCharacterFormat } from '../format/character-format';
-import { WParagraphFormat } from '../format/paragraph-format';
-import { WStyle } from '../format/style';
-import { WBorders } from '../format/borders';
+import { WCharacterFormat, WParagraphFormat, WStyle, WBorders, ElementBox, ParagraphWidget, ImageElementBox } from '@syncfusion/ej2-docx-renderer';
 import { Selection } from './selection';
 import { TextPosition } from './selection-helper';
-import { ElementBox, ParagraphWidget, ImageElementBox } from '../viewer/page';
-import { internalFormatPainterStateChange } from '../../base/constants';
+import { internalFormatPainterStateChange } from '../../base/index';
 import { TextAlignment } from '../../base/types';
 
 /**
@@ -29,7 +25,20 @@ export class FormatPainter {
     // consulted by shouldApplyParagraphFormat at apply time.
     private paragraphFormatFromPartialSource: boolean = false;
     private isPersistentInternal: boolean = false;
-    private isActiveInternal: boolean = false;
+    /**
+     * Gets or sets active state.
+     *
+     * @private
+     * @returns {boolean} Returns active state.
+     */
+    public get isActiveInternal(): boolean {
+        return  this.owner && this.owner.docxRenderer ? this.owner.docxRenderer.formatPainterActive : false;
+    }
+    public set isActiveInternal(value: boolean) {
+        if (this.owner && this.owner.docxRenderer) {
+            this.owner.docxRenderer.formatPainterActive = value;
+        }
+    }
     private applyOnNextSelection: boolean = false;
     // Ctrl+A changes the selection. That change must not paint.
     private skipNextSelectionApply: boolean = false;

@@ -1,5 +1,6 @@
 import { createElement, isNullOrUndefined, classList, L10n, initializeCSPTemplate } from '@syncfusion/ej2-base';
-import { DocumentEditor, ListLevelPattern, ParagraphWidget, WAbstractList, WList, WListLevel } from '../../document-editor/index';
+import { DocumentEditor } from '../../document-editor/index';
+import { ParagraphWidget, WAbstractList, WList, WListLevel, ListLevelPattern } from '@syncfusion/ej2-docx-renderer';
 import { ComboBox, PopupEventArgs } from '@syncfusion/ej2-dropdowns';
 import { Button } from '@syncfusion/ej2-buttons';
 import { DropDownButton, SplitButton, SplitButtonModel, MenuEventArgs, BeforeOpenCloseMenuEventArgs } from '@syncfusion/ej2-splitbuttons';
@@ -318,9 +319,10 @@ export class Paragraph {
                 levelPattern = 'None';
             }
             else {
-                const list: WList = this.documentEditor.documentHelper.getListById(
+                const list: WList = this.documentEditor.documentHelper.owner.docxRenderer.getListById(
                     this.documentEditor.selectionModule.paragraphFormat.listId);
-                const abstractList: WAbstractList = this.documentEditor.documentHelper.getAbstractListById(list.abstractListId);
+                const abstractList: WAbstractList = this.documentEditor.documentHelper.owner.docxRenderer
+                    .getAbstractListById(list.abstractListId);
                 const startParagraph: ParagraphWidget = this.documentEditor.selectionModule.isForward ?
                     this.documentEditor.selectionModule.start.paragraph : this.documentEditor.selectionModule.end.paragraph;
                 const level: WListLevel = abstractList.levels[startParagraph.paragraphFormat.listFormat.listLevelNumber];

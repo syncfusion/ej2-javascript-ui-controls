@@ -1041,7 +1041,7 @@ export class Edit implements IAction {
         if (!this.parent.editSettings.enableUndoRedo) {
             return;
         }
-        if (this.undoRedoModule && this.undoRedoModule.isEditorOpen()) {
+        if (this.undoRedoModule && this.parent.editSettings.mode !== 'Batch' && this.undoRedoModule.isEditorOpen()) {
             return;
         }
         if (this.parent.editSettings.mode === 'Batch' && this.editModule && this.editModule.isUndoStackAvailable &&
@@ -1066,7 +1066,7 @@ export class Edit implements IAction {
         if (!this.parent.editSettings.enableUndoRedo) {
             return;
         }
-        if (this.undoRedoModule && this.undoRedoModule.isEditorOpen()) {
+        if (this.undoRedoModule && this.parent.editSettings.mode !== 'Batch' && this.undoRedoModule.isEditorOpen()) {
             return;
         }
         if (this.parent.editSettings.mode === 'Batch' && this.editModule && this.editModule.isRedoStackAvailable &&

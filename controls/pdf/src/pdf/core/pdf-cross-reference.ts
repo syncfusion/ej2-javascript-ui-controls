@@ -1053,9 +1053,35 @@ export class _PdfCrossReference {
      * @private
      * @returns {Uint8Array} Serialized document bytes.
      */
+    /**
+     * Determines whether an incremental save would write nothing new.
+     *
+     * @private
+     * @returns {boolean} true when no object is marked as updated.
+     */
+    _hasNoPendingChanges(): boolean {
+        if (!this._document.fileStructure.isIncrementalUpdate || this._isUpdateEncrypt ||
+            (this._signatureCollection && this._signatureCollection.length > 0)) {
+            return false;
+        }
+        let pending: boolean = false;
+        this._cacheMap.forEach((value: any) => { // eslint-disable-line
+            if (!pending) {
+                const dictionary: _PdfDictionary = value instanceof _PdfBaseStream ? value.dictionary :
+                    value instanceof _PdfDictionary ? value : undefined;
+                if (dictionary && (dictionary._updated || dictionary._isSignature)) {
+                    pending = true;
+                }
+            }
+        });
+        return !pending;
+    }
     _save(): Uint8Array {
         this._uint8Chunks = [];
         this._bufferLength = 0;
+        if (this._hasNoPendingChanges()) {
+            return this._stream.bytes.slice(0, this._stream.length);
+        }
         if (this._isUpdateEncrypt) {
             this._document.fileStructure.isIncrementalUpdate = false;
             this._document.fileStructure._crossReferenceType = PdfCrossReferenceType.stream;
@@ -1117,11 +1143,9 @@ export class _PdfCrossReference {
                 this._signature._documentSaved(result);
             }
         }
-        if (!this._document.fileStructure.isIncrementalUpdate) {
-            const stream: _PdfStream = new _PdfStream(result);
-            this._stream = stream;
-            this._document._stream = stream;
-        }
+        const stream: _PdfStream = new _PdfStream(result);
+        this._stream = stream;
+        this._document._stream = stream;
         if (this._document.fileStructure.isIncrementalUpdate && typeof this._lastStartXref === 'number') {
             this._prevXRefOffset = this._lastStartXref;
         }
@@ -1254,6 +1278,7 @@ export class _PdfCrossReference {
             cipher = this._encrypt._createCipherTransform(newRef.objectNumber, newRef.generationNumber);
         }
         this._writeObject(newXrefStream, buffer, newRef, cipher, true);
+        this._lastStartXref = newStartXref;
         this._writeString(`startxref${this._newLine}${newStartXref}${this._newLine}%%EOF${this._newLine}`, buffer);
         if (buffer.length > 0) {
             this._flushBuffer(buffer);
@@ -1862,6 +1887,9 @@ export class _PdfCrossReference {
             this._objectStream = archiveObj;
         }
         this._objectStream._writeObject(key, value);
+        if (value instanceof _PdfDictionary) {
+            value._updated = false;
+        }
     }
     _writeObjectToBuffer(key: _PdfReference, value: any, buffer: number[], // eslint-disable-line
                          objectStreamCollection: Map<_PdfReference, _PdfArchievedStream>): void {

@@ -9,6 +9,7 @@
  */
 
 import { createElement, EventHandler, L10n } from '@syncfusion/ej2-base';
+import { isKeyDownHandled } from '../base/keyboard';
 import {
     STATUS_BAR_DESKTOP_MIN_PX,
     STATUS_BAR_ZOOM_SNAPS,
@@ -723,6 +724,9 @@ export class StatusBar {
      * @returns {void}
      */
     private onSliderKeyDown(e: KeyboardEvent): void {
+        if (isKeyDownHandled(e, this.host)) {
+            return;
+        }
         const key: string = e.key;
         let index: number = snapIndexForPercent(this.host.zoom);
         const rtl: boolean = !!this.host.enableRtl;

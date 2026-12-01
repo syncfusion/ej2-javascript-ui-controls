@@ -4,9 +4,8 @@ import { ServiceLocator } from '../services/service-locator';
 import { ToolPanelPosition, ToolPanelType } from '../base/enum';
 import { Column } from '../models/column';
 import { ToolpanelSettingsModel } from '../models/models';
-import { ShowHide } from './show-hide';
 import { Grid } from '../base/grid';
-import { CheckBox, ChipList, ChipModel, ClickEventArgs, DeleteEventArgs } from '@syncfusion/ej2-buttons';
+import { ChipList, ChipModel, ClickEventArgs, DeleteEventArgs } from '@syncfusion/ej2-buttons';
 import { FormValidator } from '@syncfusion/ej2-inputs';
 import { DataUtil } from '@syncfusion/ej2-data';
 import { Sidebar, Accordion, ExpandEventArgs, ContextMenu, MenuEventArgs } from '@syncfusion/ej2-navigations';
@@ -577,6 +576,18 @@ export class SideBar implements IAction {
         }
     }
 
+    private getAggregateFormat(column: Column, aggregateType: string): string | Object {
+        if (!column || ['Count', 'TrueCount', 'FalseCount'].indexOf(aggregateType) > -1) { return undefined; }
+        const columnType: string = column.type as string;
+        if (columnType !== 'date' && columnType !== 'datetime' && columnType !== 'dateonly') { return column.format; }
+        if (typeof column.format === 'object') { return column.format; }
+        const dateFormat: { type: string, skeleton: string, format?: string } = {
+            type: columnType === 'dateonly' ? 'date' : columnType, skeleton: column.format as string
+        };
+        if (typeof column.format === 'string' && column.format !== 'yMd') { dateFormat.format = column.format; }
+        return dateFormat;
+    }
+
     private applyAggregates(): void {
         const aggregateRows: unknown[] = (this.parent.aggregates as unknown[]).filter(
             (aggregateRow: unknown, rowIndex: number) => rowIndex !== this.managedAggregateRowIndex);
@@ -589,7 +600,7 @@ export class SideBar implements IAction {
                     const aggregateLabel: string = this.text('ToolPanelAgg' + aggregateType, aggregateType);
                     const summaryTemplate: string = aggregateLabel + ': ${' + aggregateType + '}';
                     return {
-                        field: field, type: aggregateType, format: column ? column.format : undefined,
+                        field: field, type: aggregateType, format: this.getAggregateFormat(column, aggregateType),
                         footerTemplate: summaryTemplate, groupFooterTemplate: summaryTemplate, groupCaptionTemplate: summaryTemplate
                     };
                 })
@@ -752,47 +763,11 @@ export class SideBar implements IAction {
     }
 
     private renderColumns(body: HTMLElement): void {
-        if (this.isChooserPanel()) {
-            this.renderChooserPanel(body);
-            return;
-        }
-        const search: HTMLInputElement = this.parent.createElement('input', {
-            className: 'e-toolpanel-search e-input',
-            attrs: { type: 'text', placeholder: this.text('Search', 'Search'), 'aria-label': this.text('Search', 'Search') }
-        }) as HTMLInputElement;
-        const list: HTMLElement = this.parent.createElement('ul', { className: 'e-toolpanel-columns', attrs: { role: 'group' } });
-        if (this.parent.columnChooserSettings.enableSearching !== false) { body.appendChild(search); }
-        body.appendChild(list);
-        const fill: () => void = (): void => {
-            const term: string = search.value.toLowerCase();
-            while (list.firstChild) { list.removeChild(list.firstChild); }
-            (this.parent.getColumns() as Column[]).forEach((col: Column) => {
-                if (!col.showInColumnChooser || col.type === 'checkbox') { return; }
-                const text: string = col.headerText || col.field || '';
-                if (term && text.toLowerCase().indexOf(term) === -1) { return; }
-                const li: HTMLElement = this.parent.createElement('li', { className: 'e-toolpanel-column' });
-                const input: HTMLInputElement = this.parent.createElement('input', { attrs: { type: 'checkbox' } }) as HTMLInputElement;
-                input.setAttribute('data-uid', col.uid);
-                li.appendChild(input);
-                list.appendChild(li);
-                new CheckBox({ label: text, checked: col.visible, enableRtl: this.parent.enableRtl }).appendTo(input);
-            });
-        };
-        fill();
-        (body as HTMLElement & { fill?: () => void }).fill = fill;
-        EventHandler.add(search, 'input', fill, this);
-        EventHandler.add(list, 'change', (e: Event) => {
-            const input: HTMLInputElement = e.target as HTMLInputElement;
-            const col: Column = this.parent.getColumnByUid(input.getAttribute('data-uid')) as Column;
-            if (!col) { return; }
-            const showHider: ShowHide = (this.parent as Grid).showHider;
-            if (input.checked) { showHider.show(col.uid, 'uid'); } else { showHider.hide(col.uid, 'uid'); }
-        }, this);
+        if (this.isChooserPanel()) { this.renderChooserPanel(body); }
     }
 
     private refreshColumns(args?: { source?: string }): void {
-        const body: HTMLElement & { fill?: () => void } = this.rendered['columns'];
-        if (body && body.fill) { body.fill(); }
+        const body: HTMLElement = this.rendered['columns'];
         if (body && body.classList.contains('e-toolpanel-chooser') && this.parent.columnChooserModule &&
             !(args && args.source === 'column-chooser')) {
             this.parent.columnChooserModule.refreshToolPanelChooser();
@@ -990,7 +965,7 @@ export class SideBar implements IAction {
     }
 
     private refreshEdit(): void {
-        if (!this.editBody || !this.rendered['edit'] || this.parent.isDestroyed) { return; }
+        if (!this.editBody || !this.rendered['edit'] || this.parent.isDestroyed || this.editApplying) { return; }
         if (this.openedId !== 'edit') {
             this.editKey = null;
             return;
@@ -1051,7 +1026,7 @@ export class SideBar implements IAction {
         }
         if (this.parent.editSettings.template) { return; }
         const multi: boolean = selected.length > 1;
-        const record: Object = multi ? {} : this.parent.getCurrentViewRecords()[selected[0]];
+        const record: Object = multi ? {} : this.getEditRecord(selected[0]);
         if (multi) { status.textContent = this.text('MultiRowPlaceholder', 'Multiple values - enter to update all'); }
         this.buildEditFields(body, record, multi ? undefined : this.getForeignKeyData(selected[0]));
     }
@@ -1161,11 +1136,12 @@ export class SideBar implements IAction {
         const batch: boolean = this.parent.editSettings.mode === 'Batch';
         const cellwise: boolean = batch || this.parent.editSettings.mode === 'Cell';
         const changed: number[] = selected.filter((index: number) => {
-            const record: Object = this.parent.getCurrentViewRecords()[parseInt(index.toString(), 10)];
+            const record: Object = this.getEditRecord(index);
             return !!record && !this.isSameValue(DataUtil.getObject(col.field, record), value);
         });
         if (!changed.length) { return; }
-        this.holdSelection(selected);
+        // Batch mode only stages the change, which does not refresh the Grid.
+        if (!batch) { this.holdSelection(selected); }
         changed.forEach((index: number) => {
             if (cellwise) {
                 (this.parent as Grid).updateCell(index, col.field, value as string);
@@ -1175,7 +1151,15 @@ export class SideBar implements IAction {
                 (this.parent as Grid).updateRow(index, data);
             }
         });
-        if (batch) { this.parent.editModule.batchSave(); }
+    }
+
+    // In Batch mode the staged (not yet saved) values are the current ones.
+    private getEditRecord(index: number): Object {
+        const record: Object = this.parent.getCurrentViewRecords()[parseInt(index.toString(), 10)];
+        if (this.parent.editSettings.mode !== 'Batch') { return record; }
+        const row: Element = this.parent.getRowByIndex(index);
+        const rowObj: { changes?: Object } = row ? this.parent.getRowObjectFromUID(row.getAttribute('data-uid')) : null;
+        return rowObj && rowObj.changes ? rowObj.changes : record;
     }
 
     // updateRow refreshes the Grid, which clears the selection; it is restored once the refresh ends without rebuilding the form.

@@ -45,10 +45,14 @@ export class SlideShowNavigation {
 
     /**
      * @param {SlideShowNavigationHost} host - Receiver of navigation actions
+     * @param {Function} beforeKeyDown - Returns true when the consumer handled the key press
      */
-    public constructor(host: SlideShowNavigationHost) {
+    public constructor(host: SlideShowNavigationHost, beforeKeyDown?: (event: KeyboardEvent) => boolean) {
         this.host = host;
         this.keyHandler = (e: KeyboardEvent): void => {
+            if (beforeKeyDown && beforeKeyDown(e)) {
+                return;
+            }
             if (this.handleKey(e)) {
                 e.preventDefault();
                 e.stopPropagation();

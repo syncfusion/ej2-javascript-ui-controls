@@ -8,9 +8,8 @@ import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { Toolbar } from '../tool-bar/tool-bar';
 import { DocumentEditorContainer } from '../document-editor-container';
 import { DocumentEditor } from '../../document-editor/document-editor';
-import { HeaderFooterWidget } from '../../document-editor/implementation/viewer';
 import { HeaderFooterType } from '../../document-editor/base';
-import { TableCellWidget } from '../../document-editor/index';
+import { HeaderFooterWidget, TableCellWidget } from '@syncfusion/ej2-docx-renderer';
 /**
  * @private
  */

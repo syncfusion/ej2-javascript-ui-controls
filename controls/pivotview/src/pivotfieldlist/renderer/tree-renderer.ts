@@ -593,19 +593,24 @@ export class TreeViewRenderer implements IAction {
     }
 
     private dragStart(args: DragAndDropEventArgs): void {
-        const target: HTMLElement = args.event.target as HTMLElement;
+        const target: HTMLElement = args.event && args.event.target as HTMLElement;
+        if (this.parent.dataType === 'pivot' && args.draggedNode && args.draggedNode.classList.contains(cls.FIELD_TREE_PARENT)) {
+            this.parent.isDragging = false;
+            args.cancel = true;
+            return;
+        }
         const fieldInfo: FieldItemInfo = PivotUtil.getFieldInfo(args.draggedNode.getAttribute('data-uid'), this.parent);
         if (fieldInfo.fieldItem && fieldInfo.fieldItem.allowDragAndDrop === false) {
             this.parent.isDragging = false;
             args.cancel = true;
             return;
         }
-        if (target.closest('.' + cls.CHECKBOX_CONTAINER)) {
+        if (target && target.closest('.' + cls.CHECKBOX_CONTAINER)) {
             this.parent.isDragging = false;
             args.cancel = true;
             return;
         }
-        if (target.classList.contains(cls.DRAG_DISABLE_CLASS)) {
+        if (target && target.classList.contains(cls.DRAG_DISABLE_CLASS)) {
             this.parent.isDragging = false;
             args.cancel = true;
             return;
@@ -671,6 +676,12 @@ export class TreeViewRenderer implements IAction {
             (this.parent.isPopupView && (this.parent as PivotFieldList).pivotGridModule ? (this.parent as PivotFieldList).pivotGridModule
                 : this.parent);
         if (this.parent.pivotCommon.nodeStateModified.onStateModified(args, fieldName)) {
+            const pivotView: PivotView = this.parent.pivotGridModule || this.parent.staticPivotGridModule;
+            if (pivotView && pivotView.toolbarModule && !this.parent.allowDeferLayoutUpdate &&
+                !pivotView.pivotDeferLayoutUpdate && pivotView.toolbarModule.action !== 'New' &&
+                pivotView.toolbarModule.action !== 'Load' && pivotView.toolbarModule.action !== 'Remove') {
+                pivotView.isModified = true;
+            }
             if (this.parent.isDeferLayoutUpdate || (this.parent.pivotGridModule && this.parent.pivotGridModule.pivotDeferLayoutUpdate)) {
                 selectedNode.isSelected = true;
                 this.updateDataSource();
@@ -750,11 +761,17 @@ export class TreeViewRenderer implements IAction {
         }
         const list: { [key: string]: Object } = this.parent.pivotFieldList;
         const selectedNode: { [key: string]: Object; } = list[id as string] as { [key: string]: Object };
-        if (!isNullOrUndefined(args) && isNullOrUndefined(selectedNode) && this.folderTree && this.folderTree.folderFields[id as string]) {
+        const isFolderNode: boolean = isNullOrUndefined(selectedNode) && this.parent.dataType === 'pivot' &&
+            ((!!this.folderTree && !!this.folderTree.folderFields[id as string]) ||
+            (!!node && node.classList.contains(cls.FIELD_TREE_PARENT)));
+        if (isFolderNode) {
+            if (isNullOrUndefined(args)) {
+                return;
+            }
             const target: HTMLElement = args.event && args.event.target as HTMLElement;
-            const onToggleIcon: boolean = !!target &&
+            const onToggleIcon: boolean = !!target && !!target.classList &&
                 (target.classList.contains(cls.COLLAPSIBLE) || target.classList.contains(cls.EXPANDABLE));
-            const action: string = (args.event as KeyboardEventArgs).action;
+            const action: string = args.event && (args.event as KeyboardEventArgs).action;
             if (!onToggleIcon && (!action || action === 'enter')) {
                 if (node.getAttribute('aria-expanded') === 'true') {
                     this.fieldTable.collapseAll([node]);
@@ -1136,6 +1153,8 @@ export class TreeViewRenderer implements IAction {
                 const obj: { [key: string]: Object } = treeDataInfo[member as string] as { [key: string]: Object };
                 data.push(obj);
             }
+            data = data.filter((node: { [key: string]: unknown }) => !!node.hasChildren)
+                .concat(data.filter((node: { [key: string]: unknown }) => !node.hasChildren));
         }
         return data;
     }
@@ -1296,6 +1315,18 @@ export class TreeViewRenderer implements IAction {
                 } else {
                     treeData.splice(0, 0, measure);
                 }
+            } else if ((sortOrder === 'Ascend' || sortOrder === 'Descend') && treeData.some((node: { [key: string]: unknown }) => !!node.hasChildren)) {
+                // Folders stay above fields (PIVOT-FOLDER-008), so sort here instead of in the TreeView.
+                this.fieldTable.sortOrder = 'None';
+                const direction: number = sortOrder === 'Ascend' ? 1 : -1;
+                treeData = treeData.slice().sort((a: { [key: string]: unknown }, b: { [key: string]: unknown }) => {
+                    if (!!a.hasChildren !== !!b.hasChildren) {
+                        return a.hasChildren ? -1 : 1;
+                    }
+                    const first: string = a.caption as string;
+                    const second: string = b.caption as string;
+                    return (first > second ? 1 : (second > first ? -1 : 0)) * direction;
+                });
             } else {
                 this.fieldTable.sortOrder = ((sortOrder === 'Ascend' ? 'Ascending' : (sortOrder === 'Descend' ? 'Descending' : 'None')));
             }

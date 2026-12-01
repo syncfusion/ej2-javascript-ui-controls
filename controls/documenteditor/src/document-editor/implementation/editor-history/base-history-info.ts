@@ -1,26 +1,26 @@
-import { WParagraphFormat, WTabStop } from '../format/paragraph-format';
-import { WSectionFormat } from '../format/section-format';
-import { WCharacterFormat } from '../format/character-format';
-import { WListFormat } from '../format/list-format';
-import { WListLevel } from '../list/list-level';
-import { Editor, EditorHistory, Selection, Revision, HistoryInfo, CommentView, WList } from '../index';
+import { BlockWidget, BodyWidget, BookmarkElementBox, CONTROL_CHARACTERS,
+    CheckBoxFormField, CommentCharacterElementBox, CommentEditInfo, CommentElementBox, ContentControl, Dictionary,
+    EditRangeStartElementBox, ElementBox, ElementInfo, ErrorTextElementBox, FieldElementBox, FootnoteElementBox, HeaderFooterType,
+    HeaderFooterWidget, HeaderFooters, IWidget, LineWidget, ListLevelPattern, ListTextElementBox,
+    ParagraphInfo, ParagraphWidget, ProtectionType, TableCellWidget, TableRowWidget, TableWidget,
+    TextElementBox, TextFormField, TextFrame, WBorders, WCellFormat, WCharacterFormat, WCharacterStyle, WList, WListFormat, WListLevel,
+    WParagraphFormat, WParagraphStyle, WRowFormat, WSectionFormat, WShading, WTabStop, WTableFormat, Widget
+} from '@syncfusion/ej2-docx-renderer';
+
+import { Editor, EditorHistory, Selection , HistoryInfo, CommentView, Revision, PositionInfo, AbsolutePositionInfo, CellInfo, HelperMethods, ContextElementInfo } from '../index';
 import { ModifiedLevel, RowHistoryFormat, TableHistoryInfo, EditRangeInfo, ContentInfo } from './history-helper';
-import { IWidget, BlockWidget, ParagraphWidget, LineWidget, BodyWidget, TableCellWidget, FieldElementBox, TableWidget, TableRowWidget, BookmarkElementBox, HeaderFooterWidget, EditRangeStartElementBox, CommentElementBox, CheckBoxFormField, TextFrame, TextFormField, TextElementBox, HeaderFooters, CommentEditInfo, FootnoteElementBox, Widget, ListTextElementBox, ContentControl, ErrorTextElementBox } from '../viewer/page';
-import { Dictionary } from '../../base/dictionary';
+
 import { DocumentEditor } from '../../document-editor';
-import { Action, abstractListsProperty, listIdProperty, listsProperty, nsidProperty } from '../../index';
+import { Action, abstractListsProperty, listIdProperty, listsProperty, nsidProperty, LayoutViewer } from '../../index';
 import { TextPosition, ImageSizeInfo } from '../index';
-import { LayoutViewer } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { ElementBox, CommentCharacterElementBox } from '../viewer/page';
+
 import { TableResizer } from '../editor/table-resizer';
-import { WTableFormat, WRowFormat, WCellFormat, WParagraphStyle, WCharacterStyle, WShading, WBorders} from '../format/index';
-import { ParagraphInfo, HelperMethods, AbsolutePositionInfo, CellInfo, PositionInfo, ElementInfo, ContextElementInfo } from '../editor/editor-helper';
+
 import { BookmarkInfo } from './history-helper';
 import { DocumentHelper } from '../viewer';
-import { CONTROL_CHARACTERS, HeaderFooterType, ListLevelPattern, ProtectionType } from '../../base/types';
-import { ContentControlInfo } from '../../base/events-helper';
 
+import { ContentControlInfo } from '../../base/events-helper';
 
 // Code for Comparing the offset calculated using old approach and optimized approach
 // /**
@@ -84,7 +84,6 @@ export class BaseHistoryInfo {
     // private newInsertIndex: number;
     // private newStartIndex: number;
     // private newEndIndex: number;
-
 
     /**
      * @private
@@ -161,6 +160,9 @@ export class BaseHistoryInfo {
     }
     public set action(value: Action) {
         this.actionIn = value;
+        if (this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties) {
+            this.owner.docxRenderer.editorProperties.action = value;
+        }
         if (this.owner.enableCollaborativeEditing && !this.editorHistory.isUndoing && this.cellOperation.length === 0) {
             if (value === 'DeleteColumn' || value === 'DeleteCells' || value === 'ClearCells' || value === 'MergeCells') {
                 if (!(this.owner.selectionModule.isTableSelected(true) || this.owner.selectionModule.isRowSelect()) || value === 'ClearCells' || value === 'MergeCells') {
@@ -363,7 +365,8 @@ export class BaseHistoryInfo {
                 start.setPosition(start.paragraph.firstChild as LineWidget, true);
                 this.startIndex = this.owner.selectionModule.getAbsolutePositionFromRelativePosition(start);
                 const startIndex: number = this.startIndex;
-                const table: TableWidget = this.owner.documentHelper.layout.getParentTable(end.paragraph.associatedCell.ownerTable);
+                const table: TableWidget = this.owner.documentHelper.docxRenderer.layout.getParentTable(
+                    end.paragraph.associatedCell.ownerTable);
                 const paragraphInfo: ParagraphInfo = { 'paragraph': null, 'offset': 0 };
                 const tableStart: number = this.owner.selectionModule.getPositionInfoForHeaderFooter(
                     paragraphInfo, { position: 0, done: false }, table).position;
@@ -461,7 +464,7 @@ export class BaseHistoryInfo {
             this.owner.editorModule.updatePropertiesToBlock(contentcontrol, true);
             this.owner.selectionModule.updateContentControlHighlightSelection();
             this.editorHistory.recordChanges(this);
-            this.viewer.updateScrollBars();
+            this.owner.viewer.updateScrollBars();
             this.owner.editorModule.fireContentChange();
 
         } else {
@@ -513,7 +516,7 @@ export class BaseHistoryInfo {
                 this.editorHistory.recordChanges(this);
             }
             if (this.owner.documentEditorSettings.showBookmarks === true) {
-                this.viewer.updateScrollBars();
+                this.owner.viewer.updateScrollBars();
             }
             this.owner.editorModule.fireContentChange();
         } else {
@@ -706,19 +709,19 @@ export class BaseHistoryInfo {
         if (this.action === 'Paste' && this.isWholeDocumentPaste && this.originalHeaderFooters) {
         if (this.editorHistory.isUndoing) {
             // RESTORE ORIGINAL HEADERS/FOOTERS
-            this.owner.documentHelper.headersFooters = this.originalHeaderFooters;
-            this.owner.documentHelper.layout.layoutWholeDocument(true);
+            this.owner.docxRenderer.headersFooters = this.originalHeaderFooters;
+            this.owner.documentHelper.layoutWholeDocument(true);
         } else if (this.editorHistory.isRedoing) {
             // RESTORE NEW HEADERS/FOOTERS (from copiedHeaderFooterData)
-            this.owner.documentHelper.headersFooters = this.owner.documentHelper.copiedHeaderFooterData;
-            this.owner.documentHelper.layout.layoutWholeDocument(true);
+            this.owner.docxRenderer.headersFooters = this.owner.documentHelper.copiedHeaderFooterData;
+            this.owner.documentHelper.layoutWholeDocument(true);
         }
     }
         if (this.editorHistory && this.editorHistory.currentHistoryInfo && (this.editorHistory.currentHistoryInfo.action === 'Accept All' || this.editorHistory.currentHistoryInfo.action === 'Reject All')) {
             this.owner.selectionModule.isModifyingSelectionInternally = true;
         }
         if (this.action === 'ListFormat' && !isNullOrUndefined(this.listInfo) && this.listInfo.listNumberFormat !== '' && this.listInfo.listId !== -1) {
-            let abstractList: WListLevel = this.documentHelper.getListById(this.listInfo.listId).abstractList.levels[this.listInfo.listLevelNumber];
+            let abstractList: WListLevel = this.owner.docxRenderer.getListById(this.listInfo.listId).abstractList.levels[this.listInfo.listLevelNumber];
             let currentListLevelPattern: ListLevelPattern = abstractList.listLevelPattern;
             let currentNUmberFormat: string = abstractList.numberFormat;
             abstractList.listLevelPattern = this.listInfo.listLevelPattern;
@@ -799,9 +802,11 @@ export class BaseHistoryInfo {
                     this.undoRevisionForElements(insertTextPosition, endTextPosition, deletedNodes[deletedNodes.length - 1] as string);
                 }
 
-                if (this.owner.documentHelper.layout && this.owner.documentHelper.isFollowedListLayoutRequired) {
-                    let paragraph: ParagraphWidget = sel.start.paragraph.combineWidget(this.owner.viewer) as ParagraphWidget;
-                    this.owner.documentHelper.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined);
+                if (this.owner.documentHelper.docxRenderer.layout && this.owner.documentHelper.isFollowedListLayoutRequired) {
+                    let paragraph: ParagraphWidget = sel.start.paragraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget;
+                    const isEmptySelection: boolean = this.owner.editorHistoryModule &&
+                    this.owner.editorHistoryModule.currentBaseHistoryInfo ? this.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;       
+                    this.owner.documentHelper.docxRenderer.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined, isEmptySelection);
                 }
                 let id: string = deletedNodes[deletedNodes.length - 1] as string;
                 if (this.removedNodes.indexOf(id) === -1) {
@@ -893,7 +898,8 @@ export class BaseHistoryInfo {
                         }
                         if (!isNullOrUndefined(this.editorHistory.currentHistoryInfo) &&
                             this.editorHistory.currentHistoryInfo.action === 'PageBreak' && this.documentHelper.blockToShift) {
-                            this.documentHelper.layout.shiftLayoutedItems(false);
+                            this.documentHelper.owner.editorModule.publishSelectionEndParagraph();
+                            this.documentHelper.owner.docxRenderer.layout.shiftLayoutedItems(false);
                         }
                     }
                 }
@@ -901,7 +907,7 @@ export class BaseHistoryInfo {
                 if (insertTextPosition.offset === 0 && !isNullOrUndefined(insertTextPosition.paragraph.previousRenderedWidget) && insertTextPosition.paragraph.previousRenderedWidget instanceof ParagraphWidget && insertTextPosition.paragraph.previousRenderedWidget.isEndsWithPageBreak && insertTextPosition.paragraph.containerWidget instanceof BodyWidget && insertTextPosition.currentWidget === insertTextPosition.currentWidget.paragraph.firstChild && insertTextPosition.paragraph.containerWidget.sectionFormat.breakCode === 'NoBreak') {
                     let section: BodyWidget = (insertTextPosition.paragraph.previousRenderedWidget as ParagraphWidget).containerWidget as BodyWidget;
                     this.owner.editorModule.combineSectionInternal(this.owner.selectionModule, section, insertTextPosition.paragraph.containerWidget);
-                    this.documentHelper.layout.layoutWholeDocument();
+                    this.documentHelper.owner.documentHelper.layoutWholeDocument();
                 }
             } else {
                 isRemoveContent = false;
@@ -977,22 +983,23 @@ export class BaseHistoryInfo {
             if (this.owner.documentHelper.blockToShift) {
                 // Previously added `isModifyingSelectionInternally` to improve performance, but it prevents clearing selectedWidgets, leading to a script error.
                 this.documentHelper.owner.selectionModule.selectedWidgets.clear();
-                this.owner.documentHelper.layout.shiftLayoutedItems(false);
+                this.documentHelper.owner.editorModule.publishSelectionEndParagraph();
+                this.owner.documentHelper.docxRenderer.layout.shiftLayoutedItems(false);
             }
         }
         if (this.action === 'SectionBreak' || this.action === 'SectionBreakContinuous' && this.editorHistory.isRedoing &&
             this.owner.selectionModule.sectionFormat.numberOfColumns > 1) {
-            this.documentHelper.layout.layoutWholeDocument(true);
+            this.documentHelper.owner.documentHelper.layoutWholeDocument(true);
         }
         this.owner.editorModule.reLayout(this.owner.selectionModule, this.owner.selectionModule.isEmpty);
         if (this.action === 'ListFormat') {
             this.documentHelper.owner.isShiftingEnabled = true;
-            this.documentHelper.layout.layoutWholeDocument();
+            this.documentHelper.owner.documentHelper.layoutWholeDocument();
             this.documentHelper.owner.isShiftingEnabled = false;
         }
         if (this.editorHistory.isUndoing && (this.action === 'SectionBreak' || (this.action === 'SectionBreakContinuous' && this.owner.selectionModule.sectionFormat.numberOfColumns > 1))) {
             this.owner.editorModule.isSkipOperationsBuild = this.owner.enableCollaborativeEditing;
-            this.documentHelper.layout.layoutWholeDocument();
+            this.documentHelper.owner.documentHelper.layoutWholeDocument();
             this.owner.editorModule.isSkipOperationsBuild = false;            
         }
         if (isSelectionChanged) {
@@ -1068,7 +1075,7 @@ export class BaseHistoryInfo {
                 cell = cell.getPreviousSplitWidget();
             }
             let block: BlockWidget = cell.childWidgets[cell.childWidgets.length - 1] as BlockWidget;
-            const para: ParagraphWidget = this.documentHelper.getLastParagraphBlock(block);
+            const para: ParagraphWidget = this.owner.docxRenderer.getLastParagraphBlock(block);
             let offset: number = this.owner.selectionModule.getParagraphLength(para) + 1;
             return this.owner.selectionModule.getHierarchicalIndex(para, offset.toString());
         }
@@ -1096,9 +1103,11 @@ export class BaseHistoryInfo {
                         this.owner.revisions.remove(revision);
                         this.owner.editorModule.splitRevisionsAndViewBasedOnUntrackedContent(start.paragraph.characterFormat);
 
-                        if (this.owner.documentHelper.layout && this.owner.documentHelper.isFollowedListLayoutRequired) {
-                            let paragraph: ParagraphWidget = start.paragraph.combineWidget(this.owner.viewer) as ParagraphWidget;
-                            this.owner.documentHelper.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined);
+                        if (this.owner.documentHelper.docxRenderer.layout && this.owner.documentHelper.isFollowedListLayoutRequired) {
+                            let paragraph: ParagraphWidget = start.paragraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget;
+                            const isEmptySelection: boolean = this.owner.editorHistoryModule &&
+                            this.owner.editorHistoryModule.currentBaseHistoryInfo ? this.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;         
+                            this.owner.documentHelper.docxRenderer.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined, isEmptySelection);
                         }
                     }
                     else if (this.action === 'RemoveRevision' && index === -1) {
@@ -1116,9 +1125,11 @@ export class BaseHistoryInfo {
                         start.paragraph.characterFormat.addRevision(revision);
                         this.owner.editorModule.updateRevisionCollection(revision);
 
-                        if (this.owner.documentHelper.layout && this.owner.documentHelper.isFollowedListLayoutRequired) {
-                            let paragraph: ParagraphWidget = start.paragraph.combineWidget(this.owner.viewer) as ParagraphWidget;
-                            this.owner.documentHelper.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined);
+                        if (this.owner.documentHelper.docxRenderer.layout && this.owner.documentHelper.isFollowedListLayoutRequired) {
+                            let paragraph: ParagraphWidget = start.paragraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget;
+                            const isEmptySelection: boolean = this.owner.editorHistoryModule &&
+                            this.owner.editorHistoryModule.currentBaseHistoryInfo ? this.owner.editorHistoryModule.currentBaseHistoryInfo.isEmptySelection : false;     
+                            this.owner.documentHelper.docxRenderer.layout.reLayoutParagraph(paragraph, 0, 0, undefined, undefined, isEmptySelection);
                         }
                         // this.owner.revisions.changes.push(revision);
                     }
@@ -1208,9 +1219,9 @@ export class BaseHistoryInfo {
                 let lastNode: IWidget = deletedNodes[deletedNodes.length - 1];
                 let elementInfo: ElementInfo = this.owner.selectionModule.start.currentWidget.getInline(this.owner.selectionModule.start.offset, 0);
                 let elementBox: ElementBox = elementInfo.element;
-                let lastLine: LineWidget = ((this.owner.selectionModule.start.paragraph.combineWidget(this.viewer) as ParagraphWidget).lastChild as LineWidget);
+                let lastLine: LineWidget = ((this.owner.selectionModule.start.paragraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget).lastChild as LineWidget);
                 if (this.owner.selectionModule.start.currentWidget.isEndsWithLineBreak && this.owner.selectionModule.start.offset > 0
-                    && this.owner.documentHelper.layout.isConsiderAsEmptyLineWidget(lastLine) && !isNullOrUndefined(lastLine.previousLine)) {
+                    && this.owner.documentHelper.docxRenderer.layout.isConsiderAsEmptyLineWidget(lastLine) && !isNullOrUndefined(lastLine.previousLine)) {
                     lastLine = lastLine.previousLine;
                 }
                 let lastElement: ElementBox = lastLine.children[lastLine.children.length - 1];
@@ -1239,7 +1250,7 @@ export class BaseHistoryInfo {
                     } else if (block instanceof ParagraphWidget && block.isInsideTable) {
                         block = block.associatedCell.ownerTable;
                     }
-                    block = block.combineWidget(this.viewer) as BlockWidget;
+                    block = block.combineWidget(this.owner.docxRenderer.viewer) as BlockWidget;
                     if (this.owner.enableCollaborativeEditing) {
                         let paragraphInfo: ParagraphInfo = { 'paragraph': null, 'offset': 0 };
                         this.startIndex = this.owner.selectionModule.getPositionInfoForHeaderFooter(paragraphInfo, { position: 0, done: false }, block).position;
@@ -1333,7 +1344,7 @@ export class BaseHistoryInfo {
                 if (deletedNodes.length > 0) {
                     let firstNode: IWidget = deletedNodes[deletedNodes.length - 1];
                     if (block instanceof TableWidget) {
-                        block = block.combineWidget(this.viewer) as TableWidget;
+                        block = block.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
                         if (firstNode instanceof TableWidget) {
                             if (this.owner.enableCollaborativeEditing) {
                                 let paragraphInfo: ParagraphInfo = { 'paragraph': null, 'offset': 0 };
@@ -1360,12 +1371,12 @@ export class BaseHistoryInfo {
                     let elementBox: ElementBox = elementInfo.element;
                     let lastLine: LineWidget;
                     if (this.owner.selectionModule.sectionFormat.numberOfColumns > 1) {
-                        lastLine = ((this.owner.selectionModule.start.paragraph.combineWidget(this.viewer) as ParagraphWidget).lastChild as LineWidget);
+                        lastLine = ((this.owner.selectionModule.start.paragraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget).lastChild as LineWidget);
                     } else {
                         lastLine = (this.owner.selectionModule.start.paragraph.lastChild as LineWidget);
                     }
                     if (this.owner.selectionModule.start.currentWidget.isEndsWithLineBreak && this.owner.selectionModule.start.offset > 0
-                        && this.owner.documentHelper.layout.isConsiderAsEmptyLineWidget(lastLine) && !isNullOrUndefined(lastLine.previousLine)) {
+                        && this.owner.documentHelper.docxRenderer.layout.isConsiderAsEmptyLineWidget(lastLine) && !isNullOrUndefined(lastLine.previousLine)) {
                         lastLine = lastLine.previousLine;
                     }
                     let lastElement: ElementBox = lastLine.children[lastLine.children.length - 1];
@@ -1411,7 +1422,7 @@ export class BaseHistoryInfo {
                 }
                 if (deletedNodes.length > 0) {
                     if (block instanceof TableWidget) {
-                        block = block.combineWidget(this.viewer) as BlockWidget;
+                        block = block.combineWidget(this.owner.docxRenderer.viewer) as BlockWidget;
                     }
                     this.insertRemovedNodes(deletedNodes, block, end);
                 }
@@ -1451,7 +1462,7 @@ export class BaseHistoryInfo {
                         this.owner.editor.constructRevisionsForTable(node.ownerTable, true);
                         this.owner.editorModule.updateNextBlocksIndex(node, true);
                         if (i === 0 || !(deletedNodes[i - 1] instanceof TableRowWidget)) {
-                            this.documentHelper.layout.layoutBodyWidgetCollection(block.index, block.containerWidget, block, false);
+                            this.owner.docxRenderer.layout.layoutBodyWidgetCollection(block.index, block.containerWidget, block, false);
                         }
                     }
                 } else if (block instanceof TableWidget && this.action !== 'RemoveRowTrack') {
@@ -1483,7 +1494,7 @@ export class BaseHistoryInfo {
                         this.owner.editorModule.constructRevisionFromID(wiget.characterFormat);
                     } else if (wiget.characterFormat.revisionLength > 0) {
                         for (let i: number = 0; i < wiget.characterFormat.revisionLength; i++) {
-                            let currentRevision: Revision = wiget.characterFormat.getRevision(i);
+                            let currentRevision: Revision = wiget.characterFormat.getRevision(i) as Revision;
                                 if (currentRevision.getRange().length === 0) {
                                     this.owner.revisions.remove(currentRevision);
                             }
@@ -1494,7 +1505,7 @@ export class BaseHistoryInfo {
                 }
             } else if (node instanceof BodyWidget) {
                 if (!isNullOrUndefined(node.removedHeaderFooters) && node.removedHeaderFooters.length !== 0) {
-                    this.owner.documentHelper.headersFooters.splice(node.sectionIndex, 0, node.removedHeaderFooters[0]);
+                    this.owner.docxRenderer.headersFooters.splice(node.sectionIndex, 0, node.removedHeaderFooters[0]);
                     node.removedHeaderFooters = undefined;
                 }
                 isRelayout = true;
@@ -1502,8 +1513,8 @@ export class BaseHistoryInfo {
             }
         }
         if (isRelayout) {
-            this.documentHelper.contentControlCollection = [];
-            this.documentHelper.layout.layoutWholeDocument(true);
+            this.documentHelper.owner.docxRenderer.contentControlCollection = [];
+            this.owner.documentHelper.layoutWholeDocument(true);
         }
         deletedNodes = [];
     }
@@ -1588,7 +1599,7 @@ export class BaseHistoryInfo {
                 if (block instanceof TableWidget) {
                     let tableResize: TableResizer = this.owner.editorModule.tableResize;
                     this.owner.editorModule.setOffsetValue(this.owner.selectionModule);
-                    block = block.combineWidget(this.owner.viewer) as TableWidget;
+                    block = block.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
                     tableResize.currentResizingTable = block as TableWidget;
                     this.modifiedProperties.splice(0, 1);
                     if (this.editorHistory.isUndoing || this.editorHistory.isRedoing) {
@@ -1662,7 +1673,7 @@ export class BaseHistoryInfo {
                     this.modifiedNodeLength[this.currentPropertyIndex] = (format.ownerBase as ElementBox).length;
                     this.modifiedNodeLength.splice(this.currentPropertyIndex + 1, 0, prevLength - (format.ownerBase as ElementBox).length);
                     //Adds a copy of character format at next position for splitted inline.
-                    let nextFormat: WCharacterFormat = new WCharacterFormat(undefined, this.owner);
+                    let nextFormat: WCharacterFormat = new WCharacterFormat(undefined, this.owner.docxRenderer);
                     nextFormat.copyFormat(previousFormat);
                     this.modifiedProperties.splice(this.currentPropertyIndex + 1, 0, nextFormat);
                 }
@@ -1690,7 +1701,7 @@ export class BaseHistoryInfo {
             if (isNullOrUndefined(property)) {
                 this.modifiedProperties.push(format.cloneFormat());
             } else {
-                let currentFormat: WCharacterFormat = new WCharacterFormat(undefined, this.owner);
+                let currentFormat: WCharacterFormat = new WCharacterFormat(undefined, this.owner.docxRenderer);
                 currentFormat.copyFormat(format);
                 this.modifiedProperties.push(currentFormat);
             }
@@ -2248,7 +2259,7 @@ export class BaseHistoryInfo {
             for (let i: number = 0; i < this.removedNodes.length; i++) {
                 let node: IWidget = this.removedNodes[i];
                 if (node instanceof ParagraphWidget) {
-                    (node as ParagraphWidget).destroyInternal(this.viewer);
+                    (node as ParagraphWidget).destroyInternal(this.owner.docxRenderer.viewer);
                 } else if (node instanceof ElementBox && !(node instanceof CommentCharacterElementBox)) {
                     (node as ElementBox).destroy();
                 }
@@ -2261,7 +2272,7 @@ export class BaseHistoryInfo {
             for (let i: number = 0; i < this.insertedNodes.length; i++) {
                 let node: IWidget = this.insertedNodes[i];
                 if (node instanceof ParagraphWidget) {
-                    (node as ParagraphWidget).destroyInternal(this.viewer);
+                    (node as ParagraphWidget).destroyInternal(this.owner.docxRenderer.viewer);
                 } else if (node instanceof ElementBox && !(node instanceof CommentCharacterElementBox)) {
                     (node as ElementBox).destroy();
                 }
@@ -2307,7 +2318,6 @@ export class BaseHistoryInfo {
         this.startIndex = startIndex;
         this.endIndex = endIndex;
     }
-
 
     /**
      * @private
@@ -2986,7 +2996,7 @@ export class BaseHistoryInfo {
                         if (element.fieldType === 0 && element.formFieldData) {
                             type = this.formFieldType;
                             if (element.revisionLength > 0) {
-                                Data = this.owner.editorModule.getRevisionMarkerData(Data, element.getRevision(0));
+                                Data = this.owner.editorModule.getRevisionMarkerData(Data, element.getRevision(0) as Revision);
                             }
                             if (isNullOrUndefined(Data)) {
                                 Data = {};
@@ -2995,7 +3005,7 @@ export class BaseHistoryInfo {
                             Data.formFieldData = JSON.stringify(element.formFieldData);
                         } else {
                             if(element.revisionLength > 0) {
-                                Data = this.owner.editorModule.getRevisionMarkerData(Data, element.getRevision(0));
+                                Data = this.owner.editorModule.getRevisionMarkerData(Data, element.getRevision(0) as Revision);
                             }
                             if (isNullOrUndefined(Data)) {
                                 Data = {};
@@ -3011,7 +3021,7 @@ export class BaseHistoryInfo {
                         insertedText = element.text;
                         elementLength = element.length;
                         if (element.revisionLength > 0) {
-                            Data = this.owner.editorModule.getRevisionMarkerData(Data, element.getRevision(0));
+                            Data = this.owner.editorModule.getRevisionMarkerData(Data, element.getRevision(0) as Revision);
                         }
                     }
                     if (!(element instanceof BookmarkElementBox)) {
@@ -3038,7 +3048,7 @@ export class BaseHistoryInfo {
                             let elementBox: BookmarkElementBox = element.nextNode;
                             insertedText = elementBox.bookmarkType === 0 ? CONTROL_CHARACTERS.Marker_Start : CONTROL_CHARACTERS.Marker_End;
                             if (elementBox.revisionLength > 0) {
-                                Data = this.owner.editorModule.getRevisionMarkerData(Data, elementBox.getRevision(0));
+                                Data = this.owner.editorModule.getRevisionMarkerData(Data, elementBox.getRevision(0) as Revision);
                             }
                             if (isNullOrUndefined(Data)) {
                                 Data = {};
@@ -3154,7 +3164,7 @@ export class BaseHistoryInfo {
         let tableResize = this.owner.editorModule.tableResize;
         let table: TableWidget = tableResize.currentResizingTable;
         if (!isNullOrUndefined(table.childWidgets)) {
-            table = table.combineWidget(this.owner.viewer) as TableWidget;
+            table = table.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
             let resizerPosition: number = tableResize.resizerPosition;
             let paragraphInfo: ParagraphInfo = { 'paragraph': null, 'offset': 0 };
             if (action == 'RowResizing') {
@@ -3259,7 +3269,7 @@ export class BaseHistoryInfo {
                     operations.push(this.getFormatOperation());
                 }
             }
-            this.owner.documentHelper.layout.reLayoutTable(table);
+            this.owner.documentHelper.docxRenderer.layout.reLayoutTable(table);
         }
         this.format = undefined;
         return operations;
@@ -3400,11 +3410,11 @@ export class BaseHistoryInfo {
         let length: number = 0;
         if (isTableInsert) {
             if(action === 'BackSpace' || action === 'Delete' || action === 'Insert') {
-                table = startPosition.paragraph.associatedCell.ownerTable.combineWidget(this.owner.viewer) as TableWidget;
+                table = startPosition.paragraph.associatedCell.ownerTable.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
                 let paragraphInfo: ParagraphInfo = { 'paragraph': null, 'offset': 0 };
                 this.startIndex = this.owner.selectionModule.getPositionInfoForHeaderFooter(paragraphInfo, { position: 0, done: false }, table).position;
                 if(endPosition.currentWidget.paragraph.isInsideTable) {
-                    lastPara = this.documentHelper.getLastParagraphBlock(endPosition.currentWidget.paragraph.associatedCell.ownerTable);
+                    lastPara = this.owner.docxRenderer.getLastParagraphBlock(endPosition.currentWidget.paragraph.associatedCell.ownerTable);
                     lastLine = lastPara.lastChild as LineWidget;
                     endoffset = (lastPara.lastChild as LineWidget).getEndOffset();
                 } else {
@@ -3412,12 +3422,12 @@ export class BaseHistoryInfo {
                     endoffset = endPosition.offset;
                 }
             } else {
-                table = this.owner.selectionModule.start.paragraph.associatedCell.ownerTable.combineWidget(this.owner.viewer) as TableWidget;
-                lastPara = this.documentHelper.getLastParagraphBlock(table);
+                table = this.owner.selectionModule.start.paragraph.associatedCell.ownerTable.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
+                lastPara = this.owner.docxRenderer.getLastParagraphBlock(table);
                 lastLine = lastPara.lastChild as LineWidget;
                 endoffset = (lastPara.lastChild as LineWidget).getEndOffset();
             }
-            startLine = this.documentHelper.getFirstParagraphBlock(table).firstChild as LineWidget;
+            startLine = this.owner.docxRenderer.getFirstParagraphBlock(table).firstChild as LineWidget;
             startOffset = 0;
             length = this.owner.selectionModule.getBlockLength(undefined, table, 0, { done: false }, true, undefined, undefined);
         } else {
@@ -3473,7 +3483,7 @@ export class BaseHistoryInfo {
             }
             for (let i: number = 0; i < this.insertedNodes.length; i++) {
                 if (this.insertedNodes[i] instanceof TableWidget) {
-                    let tableWidget: TableWidget = (this.insertedNodes[i] as TableWidget).combineWidget(this.owner.viewer) as TableWidget;
+                    let tableWidget: TableWidget = (this.insertedNodes[i] as TableWidget).combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
                     this.tableRelatedLength = action === 'InsertTableBelow' ? 0 : 1;
                     this.insertedText = CONTROL_CHARACTERS.Table;
                     let tableFormat: any = this.owner.sfdtExportModule ? this.owner.sfdtExportModule.writeTableFormat(tableWidget.tableFormat, 0) : {};
@@ -3503,7 +3513,7 @@ export class BaseHistoryInfo {
                 } 	
 	            else if(this.insertedNodes[i] instanceof TableCellWidget) {
                     let cell: TableCellWidget = this.insertedNodes[i] as TableCellWidget;
-                    let table: TableWidget = cell.ownerTable.combineWidget(this.owner.viewer) as TableWidget;
+                    let table: TableWidget = cell.ownerTable.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
                     let num: number = 0;
                     for(let j: number = 0; j < table.childWidgets.length; j++) {
                         i = this.insertedNodes.length;
@@ -3552,7 +3562,7 @@ export class BaseHistoryInfo {
         let length: number = 0;
         this.insertedText = CONTROL_CHARACTERS.Row;
         if (row.rowFormat.revisionLength > 0) {
-            let revision: Revision = row.rowFormat.getRevision(0);
+            let revision: Revision = row.rowFormat.getRevision(0) as Revision;
             let isAcceptOrReject: string;
             if (action === 'Accept Change' || action == 'RemoveRowTrack') {
                 isAcceptOrReject = 'Accept';
@@ -3621,7 +3631,7 @@ export class BaseHistoryInfo {
         }
         this.format = JSON.stringify(rowFormat);
         if (action === 'InsertTable' && row.rowFormat.revisionLength > 0) {
-            let revision: Revision = row.rowFormat.getAllRevision()[row.rowFormat.revisionLength - 1];
+            let revision: Revision = row.rowFormat.getAllRevision()[row.rowFormat.revisionLength - 1] as Revision;
             this.markerData.push(this.owner.editorModule.getMarkerData(undefined, undefined, revision));
         }
         this.tableRelatedLength = 1;
@@ -3676,7 +3686,7 @@ export class BaseHistoryInfo {
     private deleteColumnOperation(action: Action): void {
         let startCell: TableCellWidget = this.owner.editorModule.getOwnerCell(this.owner.selectionModule.isForward);
         let endCell: TableCellWidget = this.owner.editorModule.getOwnerCell(!this.owner.selectionModule.isForward);
-        let table: TableWidget = startCell.ownerTable.combineWidget(this.owner.viewer) as TableWidget;
+        let table: TableWidget = startCell.ownerTable.combineWidget(this.owner.docxRenderer.viewer) as TableWidget;
         let deleteCells: TableCellWidget[] = [];
         let rowStartIndex: number = 0;
         let count: number = 0;
@@ -3989,7 +3999,7 @@ export class BaseHistoryInfo {
                 commentId: comment.commentId,
                 author: comment.author,
                 date: comment.date,
-                commentIndex: comment.isReply ? comment.ownerComment.replyComments.indexOf(comment) : this.owner.documentHelper.comments.indexOf(comment),
+                commentIndex: comment.isReply ? comment.ownerComment.replyComments.indexOf(comment) : this.owner.docxRenderer.comments.indexOf(comment),
                 initial: comment.initial,
                 done: comment.isResolved,
                 text: comment.text,
@@ -4056,7 +4066,6 @@ export class BaseHistoryInfo {
             }
         }
     }
-
 
     /**
      * @private
@@ -4250,7 +4259,7 @@ export class BaseHistoryInfo {
             nsid = (<any>this.insertedFormat).nsid;
         }
         if (listId > -1) {
-            let list: WList = this.owner.documentHelper.getListById(listId);
+            let list: WList = this.owner.docxRenderer.getListById(listId);
             let listData: any = {};
             listData.optimizeSfdt = this.owner.documentEditorSettings.optimizeSfdt;
             if (!isNullOrUndefined(this.owner.sfdtExportModule)) {
@@ -4399,7 +4408,7 @@ export class BaseHistoryInfo {
         let paragraphInfo: ParagraphInfo = { 'paragraph': null, 'offset': 0 };
         this.startIndex = this.owner.selectionModule.getPositionInfoForHeaderFooter(paragraphInfo, { position: 0, done: false }, this.owner.selectionModule.start.paragraph.associatedCell.ownerTable).position;
         this.endIndex = this.startIndex
-        this.endIndex += this.owner.selectionModule.getBlockLength(undefined, this.owner.selectionModule.start.paragraph.associatedCell.ownerTable.combineWidget(this.owner.viewer) as TableWidget, 0, { done: false }, true, undefined, undefined) - 1;
+        this.endIndex += this.owner.selectionModule.getBlockLength(undefined, this.owner.selectionModule.start.paragraph.associatedCell.ownerTable.combineWidget(this.owner.docxRenderer.viewer) as TableWidget, 0, { done: false }, true, undefined, undefined) - 1;
         let tableFormat: any = {};
         if (action === 'TableFormat') {
             let tabFormat: WTableFormat = this.insertedFormat as WTableFormat
@@ -4565,8 +4574,6 @@ export class BaseHistoryInfo {
         }
     }
 }
-
-
 
 /**
  * Specifies the operation that is performed in Document Editor.

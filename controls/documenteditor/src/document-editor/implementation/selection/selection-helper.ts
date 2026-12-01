@@ -1,18 +1,28 @@
 import { DocumentEditor } from '../../document-editor';
 import {
-    Widget, BodyWidget, TableRowWidget, TableWidget,
-    LineWidget, ElementBox, TextElementBox, ListTextElementBox, ImageElementBox, Page, ParagraphWidget, TableCellWidget,
-    FieldElementBox, BlockWidget, BlockContainer, BookmarkElementBox, DocumentHelper, CommentCharacterElementBox, ContentControl
-} from '../index';
-import { ElementInfo, IndexInfo, HelperMethods } from '../index';
-import { Point } from '../index';
-import { LayoutViewer } from '../index';
+    BlockContainer, BlockWidget, BodyWidget, BookmarkElementBox, CommentCharacterElementBox, ContentControl,
+    EditRangeEndElementBox, EditRangeStartElementBox, ElementBox, ElementInfo, FieldElementBox, ImageElementBox, IndexInfo,
+    LineWidget, ListTextElementBox, Page, ParagraphWidget, Point, ShapeBase, TableCellWidget, TableRowWidget,
+    TableWidget, TextElementBox, Widget
+} from '@syncfusion/ej2-docx-renderer';
+
+import { DocumentHelper, HelperMethods, LayoutViewer } from '../index';
+import {  } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Selection } from './selection';
 import { HyperlinkType } from '../../index';
-import { ShapeBase } from '../viewer';
-import { EditRangeEndElementBox, EditRangeStartElementBox } from '../viewer/page';
+
 /* eslint-disable */
+
+/**
+ * @private
+ * PositionInfo interface for position information with TextPosition objects
+ */
+export interface PositionInfo {
+    startPosition: TextPosition;
+    endPosition: TextPosition;
+}
+
 /**
  * @private
  */
@@ -206,7 +216,7 @@ export class TextPosition {
             position.index = position.index.substring(index).replace(';', '');
         }
         index = parseInt(newValue, 10);
-        page = this.documentHelper.pages[index];
+        page = this.documentHelper.docxRenderer.pages[index];
         return page;
     }
     /**
@@ -248,7 +258,7 @@ export class TextPosition {
                 let value: string = '0';
                 value = position.index.substring(0, index);
                 position.index = position.index.substring(index).replace(';', '');
-                const headersFooters = this.documentHelper.headersFooters[parseInt(sectionIndex, 10)];
+                const headersFooters = this.owner.docxRenderer.headersFooters[parseInt(sectionIndex, 10)];
                 if (headersFooters) {
                     const currentHeaderFooter = headersFooters[parseInt(value, 10)];
                     if (currentHeaderFooter) {
@@ -298,9 +308,9 @@ export class TextPosition {
                 } else {
                     //If table is shifted to previous text position then return the first paragraph within table.
                     if (child instanceof TableWidget) {
-                        return this.getLineWidget(this.documentHelper.getFirstParagraphInFirstCell(child as TableWidget), position);
+                        return this.getLineWidget(this.owner.docxRenderer.getFirstParagraphInFirstCell(child as TableWidget), position);
                     } else if (child instanceof TableRowWidget && position.index.indexOf(';') === -1) {
-                        return this.documentHelper.getFirstParagraphInFirstCell(child.ownerTable).childWidgets[0] as LineWidget;
+                        return this.owner.docxRenderer.getFirstParagraphInFirstCell(child.ownerTable).childWidgets[0] as LineWidget;
                     }
                     return undefined;
                 }
@@ -308,7 +318,7 @@ export class TextPosition {
         } else if (widget.nextRenderedWidget instanceof Widget) {
             position.index = '0';
             if (widget.nextRenderedWidget instanceof TableWidget) {
-                return this.documentHelper.getFirstParagraphInFirstCell(widget.nextRenderedWidget as TableWidget).firstChild as LineWidget;
+                return this.owner.docxRenderer.getFirstParagraphInFirstCell(widget.nextRenderedWidget as TableWidget).firstChild as LineWidget;
             }
             return this.getLineWidget(widget.nextRenderedWidget as ParagraphWidget, position);
         }
@@ -540,7 +550,7 @@ export class TextPosition {
             index = info.index;
             if (!isNullOrUndefined(inline) && index === inline.length && (inline.nextNode instanceof FieldElementBox
                 || inline.nextNode instanceof BookmarkElementBox)) {
-                const nextValidInline: ElementBox = this.documentHelper.getNextValidElement((inline.nextNode as FieldElementBox)) as ElementBox;
+                const nextValidInline: ElementBox = this.owner.docxRenderer.getNextValidElement((inline.nextNode as FieldElementBox)) as ElementBox;
                 //Moves to field end mark or Bookmark end.
                 if (nextValidInline instanceof FieldElementBox && nextValidInline.fieldType === 1
                     || nextValidInline instanceof BookmarkElementBox && nextValidInline.bookmarkType === 1) {
@@ -607,7 +617,7 @@ export class TextPosition {
             return;
         }
         const next: ParagraphWidget = paragraph.nextWidget as ParagraphWidget;
-        if (next instanceof ParagraphWidget && this.documentHelper.layout.isMergedWithNextParagraph(paragraph)) {
+        if (next instanceof ParagraphWidget && this.owner.docxRenderer.layout.isMergedWithNextParagraph(paragraph)) {
             this.setPosition(next.firstChild as LineWidget, true);
             this.moveToLineEndInternal(selection, true);
         }
@@ -956,7 +966,7 @@ export class TextPosition {
             inline = inlineObj.element;
             indexInInline = inlineObj.index;
             if (!isNullOrUndefined(inline) && indexInInline === inline.length && inline.nextNode instanceof FieldElementBox) {
-                const nextValidInline: ElementBox = this.documentHelper.getNextValidElement(inline.nextNode);
+                const nextValidInline: ElementBox = this.owner.docxRenderer.getNextValidElement(inline.nextNode);
                 //Moves to field end mark.
                 if (nextValidInline instanceof FieldElementBox && (nextValidInline as FieldElementBox).fieldType === 1) {
                     inline = nextValidInline;
@@ -1111,6 +1121,8 @@ export class TextPosition {
         } else if (inline instanceof ContentControl) {
 
             this.getNextWordOffsetContentControl(inline as ContentControl, indexInInline, type, isInField, endSelection, endPosition, excludeSpace);
+        } else if (inline instanceof ShapeBase) {
+            endPosition.setPositionParagraph(inline.line, inline.line.getOffset(inline, 0));
         }
     }
 
@@ -1293,7 +1305,6 @@ export class TextPosition {
         endSelection = true;
     }
 
-
     private getPreviousWordOffset(inline: ElementBox, selection: Selection, indexInInline: number, type: number, isInField: boolean, isStarted: boolean, endSelection: boolean, endPosition: TextPosition): void {
         if (inline instanceof TextElementBox) {
 
@@ -1337,7 +1348,6 @@ export class TextPosition {
             endPosition.setPositionParagraph(bookmark.line, selection.getStartLineOffset(bookmark.line));
         }
     }
-
 
     private getPreviousWordOffsetFieldEnd(fieldEnd: FieldElementBox, selection: Selection, indexInInline: number, type: number, isInField: boolean, isStarted: boolean, endSelection: boolean, endPosition: TextPosition): void {
         const startOffset: number = fieldEnd.line.getOffset(fieldEnd, 0);
@@ -1523,7 +1533,6 @@ export class TextPosition {
             }
         }
     }
-
 
     private setPreviousWordOffset(span: ElementBox, selection: Selection, indexInInline: number, type: number, isInField: boolean, isStarted: boolean, endSelection: boolean, endPosition: TextPosition): void {
         if (span.previousNode instanceof ElementBox && span.line === span.previousNode.line) {
@@ -1921,7 +1930,7 @@ export class TextPosition {
      * @private
      */
     public moveToLineStartInternal(selection: Selection, moveToPreviousLine: boolean): void {
-        if (this.location.x > this.viewer.clientActiveArea.right) {
+        if (this.location.x > this.owner.docxRenderer.viewer.clientActiveArea.right) {
             this.offset = this.offset - 1;
         }
         const currentLine: LineWidget = selection.getLineWidgetInternal(this.currentWidget, this.offset, moveToPreviousLine);
@@ -2098,7 +2107,7 @@ export class TextPosition {
      * @private
      */
     public moveToLineEndInternal(selection: Selection, moveToNextLine: boolean): void {
-        if (this.location.x > this.viewer.clientActiveArea.right) {
+        if (this.location.x > this.owner.docxRenderer.viewer.clientActiveArea.right) {
             this.offset = this.offset - 1;
         }
         const currentLine: LineWidget = selection.getLineWidgetParagraph(this.offset, this.currentWidget);
@@ -2154,7 +2163,7 @@ export class TextPosition {
             } else {
                 let inline: ElementBox = lastElement;
                 while (!isNullOrUndefined(inline) && inline.length === index && inline.nextNode instanceof FieldElementBox) {
-                    const nextInline: ElementBox = this.documentHelper.getNextValidElement(inline.nextNode as FieldElementBox);
+                    const nextInline: ElementBox = this.owner.docxRenderer.getNextValidElement(inline.nextNode as FieldElementBox);
                     if (inline !== nextInline) {
                         inline = nextInline;
                         index = 0;
@@ -2382,51 +2391,7 @@ export class TextPosition {
 /**
  * @private
  */
-export class SelectionWidgetInfo {
-    private leftIn: number = 0;
-    private widthIn: number = 0;
-    public color: string = '';
 
-    public floatingItems: ShapeBase[];
-    /**
-     * @private
-     */
-    public get left(): number {
-        return this.leftIn;
-    }
-    /**
-     * @private
-     */
-    public set left(value: number) {
-        this.leftIn = value;
-    }
-    /**
-     * @private
-     */
-    public get width(): number {
-        return this.widthIn;
-    }
-    /**
-     * @private
-     */
-    public set width(value: number) {
-        this.widthIn = value;
-    }
-
-    public constructor(left: number, width: number) {
-        this.leftIn = left;
-        this.widthIn = width;
-    }
-    /**
-     * @private
-     */
-    public destroy(): void {
-        this.widthIn = undefined;
-        this.leftIn = undefined;
-        this.floatingItems = [];
-        this.floatingItems = undefined;
-    }
-}
 /**
  * @private
  */

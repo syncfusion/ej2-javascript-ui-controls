@@ -586,7 +586,7 @@ export class WorkbookCellFormat {
         }
     }
 
-    private clearCellObj(options: ClearOptions): void {
+    private clearCellObj(options: ClearOptions & { cancelledCells?: { [rowIdx: number]: { [colIdx: number]: boolean } } }): void {
         const lastIndex: number = options.range ? options.range.lastIndexOf('!') : 0;
         const clrRange: string = options.range ? (lastIndex > 0) ? options.range.substring(lastIndex + 1) : options.range
             : this.parent.getActiveSheet().selectedRange;
@@ -606,6 +606,10 @@ export class WorkbookCellFormat {
             sColIdx = range[1];
             eColIdx = range[3];
             for (sColIdx; sColIdx <= eColIdx; sColIdx++) {
+                if (options.cancelledCells && options.cancelledCells[sRowIdx as number] &&
+                    options.cancelledCells[sRowIdx as number][sColIdx as number]) {
+                    continue;
+                }
                 const cell: CellModel = getCell(sRowIdx, sColIdx, sheet);
                 const isReadonlyCell: boolean = isReadOnly(cell, getColumn(sheet, sColIdx), getRow(sheet, sRowIdx));
                 if (cell && (options.type === 'Clear All' || options.type === 'Clear Formats')) {

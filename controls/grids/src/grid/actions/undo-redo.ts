@@ -56,7 +56,7 @@ export class UndoRedo {
         this.parent.addEventListener(events.actionComplete, this.actionCompleteFunction);
         this.parent.addEventListener(events.actionFailure, this.actionFailureFunction);
         EventHandler.add(document.body, 'keydown', this.onKeyPressed, this);
-        this.parent.addEventListener(events.destroy, this.destroyFunction);
+        this.parent.on(events.destroy, this.destroyFunction, this);
     }
 
     /**
@@ -69,7 +69,7 @@ export class UndoRedo {
         this.parent.removeEventListener(events.actionComplete, this.actionCompleteFunction);
         this.parent.removeEventListener(events.actionFailure, this.actionFailureFunction);
         EventHandler.remove(document.body, 'keydown', this.onKeyPressed);
-        this.parent.removeEventListener(events.destroy, this.destroyFunction);
+        this.parent.off(events.destroy, this.destroyFunction);
     }
 
     /**
@@ -143,7 +143,7 @@ export class UndoRedo {
         if (!this.parent.editSettings.enableUndoRedo || this.isReplaying || this.undoStack.length === 0) {
             return;
         }
-        if (this.isEditorOpen()) {
+        if (this.parent.editSettings.mode !== 'Batch' && this.isEditorOpen()) {
             return;
         }
         const action: ICommittedAction = this.undoStack[this.undoStack.length - 1];
@@ -177,7 +177,7 @@ export class UndoRedo {
         if (!this.parent.editSettings.enableUndoRedo || this.isReplaying || this.redoStack.length === 0) {
             return;
         }
-        if (this.isEditorOpen()) {
+        if (this.parent.editSettings.mode !== 'Batch' && this.isEditorOpen()) {
             return;
         }
         const action: ICommittedAction = this.redoStack[this.redoStack.length - 1];

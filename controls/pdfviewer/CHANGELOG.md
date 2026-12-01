@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
-## 35.2.13 (2026-11-24)
+## 35.2.15 (2026-12-01)
+
+### PDF Viewer
+
+#### Bug Fixes
+
+- Fixed an issue where the collaborative users toolbar separator and empty space remained visible after all users left the session.
+
+## 35.2.14 (2026-11-26)
 
 ### PDF Viewer
 

@@ -1,17 +1,21 @@
-import { Dictionary } from '../../base/dictionary';
+import {
+    BodyWidget, Dictionary, ElementBox, ElementInfo, FieldElementBox, FindOption, HeaderFooterWidget,
+    LineWidget, Page, ParagraphWidget, TextElementBox, SearchWidgetInfo
+} from '@syncfusion/ej2-docx-renderer';
+
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { FindOption } from '../../base/types';
+
 import { TextPosition } from '../selection/selection-helper';
 import { DocumentEditor } from '../../document-editor';
-import { LineWidget, ElementBox, TextElementBox, FieldElementBox, Page, HeaderFooterWidget, BodyWidget } from '../viewer/page';
-import { LayoutViewer, DocumentHelper } from '../index';
-import { ElementInfo } from '../editor/editor-helper';
-import { SearchWidgetInfo } from './text-search';
+
+import { DocumentHelper, LayoutViewer } from '../index';
+
+
 import { TextSearch } from '../search/text-search';
 import { TextSearchResult } from '../search/text-search-result';
 import { TextSearchResults } from '../search/text-search-results';
 import { SearchResults } from './search-results';
-import { ParagraphWidget } from '../viewer/page';
+
 import { SearchResultsChangeEventArgs, searchResultsChangeEvent } from '../../base/index';
 /**
  * Search module
@@ -33,7 +37,15 @@ export class Search {
     /**
      * @private
      */
-    public searchHighlighters: Dictionary<LineWidget, SearchWidgetInfo[]> = undefined;
+    public get searchHighlighters(): Dictionary<LineWidget, SearchWidgetInfo[]> {
+        return this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties
+            ? this.owner.docxRenderer.editorProperties.searchHighlighters : undefined;
+    }
+    public set searchHighlighters(value: Dictionary<LineWidget, SearchWidgetInfo[]>) {
+        if (this.owner && this.owner.docxRenderer && this.owner.docxRenderer.editorProperties) {
+            this.owner.docxRenderer.editorProperties.searchHighlighters = value;
+        }
+    }
     /**
      * @private
      */
@@ -208,7 +220,7 @@ export class Search {
      * @returns {number} - Returns the replace count.
      */
     public replaceAll(replaceText: string, results: TextSearchResults): number {
-        this.documentHelper.layout.isReplacingAll = true;
+        this.documentHelper.docxRenderer.layout.isReplacingAll = true;
         if (isNullOrUndefined(this.viewer.owner) || this.viewer.owner.isReadOnlyMode || isNullOrUndefined(results)
             || !this.viewer.owner.editorModule.canEditContentControl) {
             if (this.viewer && this.viewer.owner && this.viewer.owner.editorModule
@@ -246,7 +258,7 @@ export class Search {
                 result.destroy();
             }
             //if (result.isHeader || result.isFooter) {
-            //this.documentHelper.layout.updateHeaderFooterToParent(this.documentHelper.selection.start.paragraph.bodyWidget as HeaderFooterWidget);
+            //this.documentHelper.layouter.updateHeaderFooterToParent(this.documentHelper.selection.start.paragraph.bodyWidget as HeaderFooterWidget);
             //}
         }
         if (this.owner.editorHistoryModule && !isNullOrUndefined(this.owner.editorHistoryModule.currentHistoryInfo)) {
@@ -255,7 +267,7 @@ export class Search {
             this.owner.editorModule.updateComplexWithoutHistory(2);
         }
         this.searchResults.clear();
-        this.documentHelper.layout.isReplacingAll = false;
+        this.documentHelper.owner.docxRenderer.layout.isReplacingAll = false;
         return replacedCount;
     }
     /**

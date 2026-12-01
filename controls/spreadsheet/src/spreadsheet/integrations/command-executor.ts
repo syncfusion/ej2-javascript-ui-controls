@@ -620,9 +620,9 @@ export class CommandExecutor {
 
     private executeSave(data: AssistCommandArgs): string {
         const type: string = (data.saveType as string || 'xlsx').toLowerCase();
-        const validTypes: string[] = ['xlsx', 'xls', 'csv', 'pdf'];
+        const validTypes: string[] = ['xlsx', 'xls', 'xlsb', 'csv', 'pdf'];
         if (validTypes.indexOf(type) === -1) {
-            return `Saving in '${type}' format is not supported. Valid save types are 'xlsx', 'xls', 'csv', and 'pdf'.`;
+            return `Saving in '${type}' format is not supported. Valid save types are 'xlsx', 'xls', 'xlsb', 'csv', and 'pdf'.`;
         }
         this.parent.notify(exportDialog, { item: { id: `${this.parent.element.id}_${type[0].toUpperCase() + type.substring(1)}` } });
         return 'Save dialog opened';

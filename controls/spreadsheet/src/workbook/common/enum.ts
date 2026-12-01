@@ -33,7 +33,7 @@ export type NumberFormatType = 'General' | 'Number' | 'Currency' | 'Accounting' 
 /**
  * Specifies the option for save file type from Spreadsheet. By default, Excel save will be occur.
  */
-export type SaveType = 'Xlsx' | 'Xls' | 'Csv' | 'Pdf';
+export type SaveType = 'Xlsx' | 'Xls' | 'Xlsb' | 'Csv' | 'Pdf';
 /**
  * Defines the order of Sorting. They are
  * * Ascending

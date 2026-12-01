@@ -1,13 +1,17 @@
 import { Dialog, DialogUtility, OpenEventArgs } from '@syncfusion/ej2-popups';
 import { classList, createElement, initializeCSPTemplate, isNullOrUndefined, L10n } from '@syncfusion/ej2-base';
 import { BeforeOpenCloseEventArgs, ChangeEventArgs, ColorPicker, ColorPickerEventArgs, NumericTextBox } from '@syncfusion/ej2-inputs';
-import { WTableFormat, WBorder, WBorders, WShading, WCellFormat, WParagraphFormat } from '../format/index';
-import { LineStyle } from '../../base/types';
+import {
+    LineStyle, TableCellWidget, TableRowWidget, TableWidget, WBorder, WBorders, WCellFormat, WParagraphFormat,
+    WShading, WTableFormat
+} from '@syncfusion/ej2-docx-renderer';
+
 import { TablePropertiesDialog } from './table-properties-dialog';
 import { DropDownList, ChangeEventArgs as DropDownChangeEventArgs } from '@syncfusion/ej2-dropdowns';
-import { TableCellWidget, TableRowWidget, TableWidget } from '../viewer/page';
+
 import { Editor } from '../index';
 import { DocumentHelper, SelectionBorders, SelectionBorder, UnsupportedBorderStyleClickEventArgs, unsupportedBorderStyleClick } from '../../index';
+
 import { BordersHelper } from '../../../document-editor-container/helper/borders-helper';
 
 /**
@@ -67,7 +71,6 @@ export class BordersAndShadingDialog {
     private ulelementShading: DropDownList;
     private borderWidth: NumericTextBox;
     private isShadingChanged: boolean = false;
-
 
     private displayText: HTMLDivElement;
     private settingAndPreviewContainer: HTMLDivElement;
@@ -1341,7 +1344,6 @@ export class BordersAndShadingDialog {
             if (borders.diagonalUp && borders.diagonalUp.lineStyle !== 'None') {
                 diagonalUpBorder = true;
             }
-
 
             if (!(!topBorder || !bottomBorder || !leftBorder || !rightBorder)) {
                 if (!(!topBorder || !bottomBorder || !leftBorder || !rightBorder || !horizontalBorder

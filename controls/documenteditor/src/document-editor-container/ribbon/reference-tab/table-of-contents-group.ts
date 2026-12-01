@@ -94,7 +94,7 @@ export class TableOfContentsGroup extends RibbonGroupBase {
     private updateTocHandler(): void {
         const isReadOnly: boolean = this.documentEditor.isReadOnlyMode;
         if (this.documentEditor.selection.isReferenceField() && (!isReadOnly ||
-            (isReadOnly && this.documentEditor.documentHelper.protectionType === 'FormFieldsOnly'))) {
+            (isReadOnly && this.documentEditor.documentHelper.owner.docxRenderer.protectionType === 'FormFieldsOnly'))) {
             this.documentEditor.selection.updateRefField();
         } else if (!isReadOnly) {
             this.documentEditor.editorModule.updateToc();

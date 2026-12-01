@@ -12,11 +12,13 @@
  * {@link Picture.replaceImageData} always writes a **new** media part.
  */
 import { InvalidPackageError } from '../security/errors';
-import { SecurityLimits } from '../security/limits';
+
+import { DEFAULT_SECURITY_LIMITS, SecurityLimits } from '../security/limits';
 import { OoxmlElement } from '../xml/index';
 import { PictureMediaAccess } from './media-access';
 import { readEmbeddedPartBytes, readExternalLinkTarget } from './media-access';
 import { readPictureBlipIds } from './read-picture';
+import { Shape, ShapeElementKind, ShapeMaterializer } from '../shapes/shape';
 import { replaceImageDataInternal, ReplaceImageDataOptions } from './retarget-embedded';
 import { HyperlinkView } from '../slideimplementation/slide';
 import { readPictureHyperlinkView, removePictureHyperlink, setPictureHyperlink } from '../../features/hyperlinks-actions/facade';
@@ -38,11 +40,11 @@ export interface PictureMutationContext {
  * Obtained from `slide.shapes[n]` when the node is `p:pic`, and from
  * {@link Shape.asPicture}. Relationship resolution uses media access attached at load.
  *
- * The walk returns this class for `p:pic` after copying shape identity, so
- * `slide.shapes[n] as Picture` and `instanceof Picture` work the same way as
- * `as Table`. A non-picture shape fails `instanceof Picture`.
+ * The walk returns this class for `p:pic`, so `slide.shapes[n] as Picture` and
+ * `instanceof Picture` work the same way as `as Table`. A non-picture shape
+ * fails `instanceof Picture`. `Picture` extends {@link Shape}.
  */
-export class Picture {
+export class Picture extends Shape {
     /** @internal Live `p:pic`. Subclasses that are also a {@link Shape} leave this unset and use the shape element. */
     protected blipElement: OoxmlElement | undefined;
     /** @internal Package media. Shape pictures leave this unset and use the shape media. */
@@ -56,6 +58,13 @@ export class Picture {
      * @param {PictureMutationContext} mutation - Optional host root / limits / onMutate for retarget.
      */
     constructor(element: OoxmlElement, media: PictureMediaAccess | undefined, mutation?: PictureMutationContext) {
+        super(element, 'pic', '', '',
+            mutation !== undefined && mutation.limits !== undefined ? mutation.limits : DEFAULT_SECURITY_LIMITS,
+            mutation !== undefined ? mutation.partName : undefined,
+            media,
+            0,
+            mutation !== undefined ? mutation.onMutate : undefined,
+            mutation !== undefined ? mutation.hostRoot : undefined);
         this.blipElement = element;
         this.blipMedia = media;
         this.mutation = mutation;
@@ -78,11 +87,7 @@ export class Picture {
         if (this.blipElement !== undefined) {
             return this.blipElement;
         }
-        const host: { getHostElement?: () => OoxmlElement } = this as { getHostElement?: () => OoxmlElement };
-        if (host.getHostElement !== undefined) {
-            return host.getHostElement();
-        }
-        throw new InvalidPackageError('Picture has no element');
+        return this.getElement();
     }
     /**
      * Media access for embed bytes and retarget.
@@ -93,13 +98,7 @@ export class Picture {
         if (this.blipMedia !== undefined) {
             return this.blipMedia;
         }
-        const host: { getMediaAccess?: () => PictureMediaAccess | undefined } = this as {
-            getMediaAccess?: () => PictureMediaAccess | undefined;
-        };
-        if (host.getMediaAccess !== undefined) {
-            return host.getMediaAccess();
-        }
-        return undefined;
+        return this.getMediaAccess();
     }
     /**
      * Host root bound at insert or load, when present.
@@ -108,7 +107,10 @@ export class Picture {
      * @returns {OoxmlElement | undefined} The result.
      */
     getHostRoot(): OoxmlElement | undefined {
-        return this.mutation === undefined ? undefined : this.mutation.hostRoot;
+        if (this.mutation !== undefined && this.mutation.hostRoot !== undefined) {
+            return this.mutation.hostRoot;
+        }
+        return super.getHostRoot();
     }
     /**
      * Slide part name bound at insert or load, when present.
@@ -208,19 +210,6 @@ export class Picture {
         return readEmbeddedPartBytes(this.pictureMedia(), embedId);
     }
     /**
-     * Replaces the embedded image with a **new** media part and Internal relationship.
-     *
-     * @throws {Error} When the handle is detached, missing host binding / write access,
-         link-only (no `r:embed`), MIME is disallowed, or the picture is not under the bound host root.
-     * @throws {Error} When package size/count/relationship limits would be exceeded by the new part.
-     * @remarks - Always creates a new `/ppt/media/imageN.{ext}` part (no in-place rewrite, no hash dedupe). - Sets `a:blip/@r:embed` and
-     * removes `r:link` on that blip when present. - Preserves blip effect children, `srcRect` / stretch siblings, `cNvPr/@id`, name, and
-     * `spPr`. - GCs the previous embed (and unused link) relationship/media when refcounts drop to zero — same rules as {@link
-     * ShapeCollection.removePicture}. - Link-only pictures **reject**; never fetches External Targets.
-     * @param {ReplaceImageDataOptions} options - New image octets and allowlisted content type.
-     * @returns {void} Nothing.
-     */
-    /**
      * Sets or replaces the picture click hyperlink (`p:cNvPr/a:hlinkClick`).
      *
      * @remarks Same target rules as {@link Shape.setHyperlink}, including file names such as `WordDocument.docx` (`TargetMode=External`).
@@ -262,32 +251,16 @@ export class Picture {
     replaceImageData(options: ReplaceImageDataOptions): void {
         const media: PictureMediaAccess | undefined = this.pictureMedia();
         if (media === undefined) {
-            const diagPart: string = (this.mutation == null ? undefined : this.mutation.partName);
+            const diagPart: string = this.getPartName();
             throw new InvalidPackageError('Picture retarget requires package media access on the slide',
                                           diagPart === undefined ? {} : { partName: diagPart });
         }
-        const shapeHost: {
-            getHostRoot?: () => OoxmlElement | undefined;
-            getMutationPartName?: () => string | undefined;
-            boundLimits?: SecurityLimits;
-            boundPartName?: string | undefined;
-        } = this as {
-            getHostRoot?: () => OoxmlElement | undefined;
-            getMutationPartName?: () => string | undefined;
-            boundLimits?: SecurityLimits;
-            boundPartName?: string | undefined;
-        };
-        const hostRoot: OoxmlElement | undefined = this.mutation === undefined || this.mutation.hostRoot === undefined
-            ? (shapeHost.getHostRoot === undefined ? undefined : shapeHost.getHostRoot())
-            : this.mutation.hostRoot;
-        const partName: string | undefined = this.mutation === undefined || this.mutation.partName === undefined
-            ? (shapeHost.boundPartName !== undefined
-                ? shapeHost.boundPartName
-                : (shapeHost.getMutationPartName === undefined ? undefined : shapeHost.getMutationPartName()))
-            : this.mutation.partName;
-        const limits: SecurityLimits | undefined = this.mutation === undefined || this.mutation.limits === undefined
-            ? shapeHost.boundLimits
-            : this.mutation.limits;
+        const hostRoot: OoxmlElement | undefined = this.getHostRoot();
+        if (hostRoot === undefined) {
+            const diagPart: string = this.getPartName();
+            throw new InvalidPackageError('Picture retarget requires a host slide root on the shape handle',
+                                          diagPart === undefined ? {} : { partName: diagPart });
+        }
         const context: {
             hostRoot: OoxmlElement | undefined;
             partName: string | undefined;
@@ -295,13 +268,10 @@ export class Picture {
             onMutate?: () => void;
         } = {
             hostRoot,
-            partName,
-            limits
+            partName: this.getPartName(),
+            limits: this.getSecurityLimits(),
+            onMutate: this.mutation !== undefined ? this.mutation.onMutate : undefined
         };
-        const onMutate: (() => void) | undefined = this.mutation === undefined ? undefined : this.mutation.onMutate;
-        if (onMutate !== undefined) {
-            context.onMutate = onMutate;
-        }
         replaceImageDataInternal({
             picture: this,
             media,
@@ -310,3 +280,33 @@ export class Picture {
         });
     }
 }
+/**
+ * Walk hook. Builds a {@link Picture} so `slide.shapes[n]` is a `Picture` and a
+ * `Shape`. Identity is copied from a probe `Shape` via {@link Shape.adopt}.
+ *
+ * @internal
+ */
+export const pictureShapeMaterializer: ShapeMaterializer = (
+    element: OoxmlElement,
+    elementKind: ShapeElementKind,
+    id: string,
+    name: string,
+    limits: SecurityLimits,
+    partName?: string,
+    media?: PictureMediaAccess,
+    groupDepth: number = 0,
+    onMutate?: () => void,
+    hostRoot?: OoxmlElement,
+    groupAncestors: ReadonlyArray<OoxmlElement> = []
+): Shape | undefined => {
+    if (elementKind !== 'pic') {
+        return undefined;
+    }
+    const picture: Picture = new Picture(element, media, { hostRoot, partName, limits, onMutate });
+    const probe: Shape = new Shape(element, elementKind, id, name, limits, partName, media, groupDepth, onMutate, hostRoot,
+        groupAncestors);
+    picture.adopt(probe);
+    return picture;
+};
+Shape.pictureMaterializer = pictureShapeMaterializer;
+

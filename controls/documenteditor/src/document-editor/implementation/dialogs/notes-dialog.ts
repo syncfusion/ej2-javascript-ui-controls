@@ -3,8 +3,8 @@ import { L10n, createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { DocumentHelper} from '../viewer';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { Editor } from '../editor';
-import { WSectionFormat } from '../format/section-format';
-import { FootEndNoteNumberFormat } from '../../base/types';
+import { FootEndNoteNumberFormat, WSectionFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { SelectionSectionFormat } from '../selection';
 /**
  * The notes dialog is used to insert footnote.

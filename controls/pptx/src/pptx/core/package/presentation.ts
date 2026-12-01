@@ -197,6 +197,9 @@ export class Presentation {
         this.custom = new CustomProperties(pkg);
         this.sectionCollection = new SectionCollection(this.model.sectionStore);
         this.model.sectionStore.attachAddSlide((options?: AddSlideOptions): Slide => this.slides.add(options));
+        this.model.sectionStore.attachPlaceSlide((slide: Slide, toIndex: number): void => {
+            this.placeSlide(slide, toIndex);
+        });
         this.slideCollection = bindSlideCollection(() => this.model.slides, (options?: AddSlideOptions | Slide) => {
             this.warnSignatureOnce();
             const slide: Slide = addSlideToPresentation(this.pkg, this.model, options === undefined ? {} : options);
@@ -305,6 +308,29 @@ export class Presentation {
         }
         this.warnSignatureOnce();
         this.model.sectionStore.moveSlideToSection(slide, sectionIndex);
+    }
+    /**
+     * Reorders one slide in `p:sldIdLst` without changing section membership.
+     *
+     * @param {Slide} slide - Slide of this presentation.
+     * @param {number} toIndex - Position after the move.
+     * @returns {void} Nothing.
+     */
+    private placeSlide(slide: Slide, toIndex: number): void {
+        const from: number = this.model.slides.indexOf(slide);
+        if (from < 0) {
+            throw new PresentationError('model/invalid-argument', 'Slide is not a member of this presentation.');
+        }
+        if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= this.model.slides.length) {
+            throw new PresentationError('model/out-of-range',
+                                        `Slide index ${String(toIndex)} is out of range (length ${String(this.model.slides.length)}).`);
+        }
+        if (from === toIndex) {
+            return;
+        }
+        this.warnSignatureOnce();
+        this.model.slides.splice(from, 1);
+        this.model.slides.splice(toIndex, 0, slide);
     }
     /**
      * Presentation slide width in typographic points.

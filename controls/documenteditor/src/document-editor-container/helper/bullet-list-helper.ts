@@ -1,5 +1,6 @@
 import { createElement, isNullOrUndefined, L10n, updateCSSText } from '@syncfusion/ej2-base';
-import { DocumentEditor, ListLevelPattern, ParagraphWidget, WAbstractList, WList, WListLevel } from '../../document-editor/index';
+import { DocumentEditor } from '../../document-editor/index';
+import { ListLevelPattern, ParagraphWidget, WAbstractList, WList, WListLevel } from '@syncfusion/ej2-docx-renderer';
 import { ElementsMap, ListStyle } from './ribbon-interfaces';
 
 /**
@@ -291,9 +292,9 @@ export class BulletListHelper {
                 documentEditor.selectionModule.paragraphFormat.listId === -1) {
                 levelPattern = 'None';
             } else {
-                const list: WList = documentEditor.documentHelper.getListById(
+                const list: WList = documentEditor.documentHelper.owner.docxRenderer.getListById(
                     documentEditor.selectionModule.paragraphFormat.listId);
-                const abstractList: WAbstractList = documentEditor.documentHelper.getAbstractListById(list.abstractListId);
+                const abstractList: WAbstractList = documentEditor.documentHelper.owner.docxRenderer.getAbstractListById(list.abstractListId);
                 const startParagraph: ParagraphWidget = documentEditor.selectionModule.isForward ?
                     documentEditor.selectionModule.start.paragraph : documentEditor.selectionModule.end.paragraph;
                 const level: WListLevel = abstractList.levels[startParagraph.paragraphFormat.listFormat.listLevelNumber];

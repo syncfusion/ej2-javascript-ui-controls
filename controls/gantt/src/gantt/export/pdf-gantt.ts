@@ -398,10 +398,9 @@ export class PdfGantt extends PdfTreeGrid {
             const page: PdfPage = this.result.page.section.getPages()[this.startPageIndex] as PdfPage;
             page['contentWidth'] = (this.parent.pdfExportModule.gantt.taskbar.isAutoFit()) ? pointToPixel(this.headerDetails[index as number].endPoint - this.headerDetails[index as number].startPoint) : this.headerDetails[index as number].endPoint - this.headerDetails[index as number].startPoint;
             this.chartHeader.drawTimeline(page, this.startPoint, detail, 0);
-            const headerHeightPoint: number = this.enableHeader ? this.layouter.headerHeight : 0;
-            taskbarPoint.y = taskbarPoint.y + headerHeightPoint;
+            taskbarPoint.y = taskbarPoint.y + pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60); // headerHeight
             pageStartX = taskbarPoint.x;
-            cumulativeHeight = headerHeightPoint;
+            cumulativeHeight = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60); // headerHeight
             this.headerDetails[this.headerDetails.indexOf(detail)].startIndex = this.startPageIndex;
             this.headerDetails[this.headerDetails.indexOf(detail)].pageStartPoint = taskbarPoint;
             const progressLineRows: IPdfProgressLineRow[] = [];
@@ -410,7 +409,7 @@ export class PdfGantt extends PdfTreeGrid {
             let globalRowTop: number = 0;
             for (let i: number = 0; i < this.taskbarCollection.length; i++) {
                 const task: PdfGanttTaskbarCollection = this.taskbarCollection[i as number];
-                const rowHeight: number = this.rows.getRow(i + this.headerRowCount).height;
+                const rowHeight: number = this.rows.getRow(i + 1).height;
                 const pdfPage: PdfPage = this.result.page.section.getPages()[this.startPageIndex] as PdfPage;
                 const graphics: PdfGraphics = pdfPage.graphics;
                 const pen: PdfPen = new PdfPen(new PdfColor(this.ganttStyle.chartGridLineColor));
@@ -424,7 +423,7 @@ export class PdfGantt extends PdfTreeGrid {
                     this.taskbarCollection[parseInt(i.toString(), 10)], lineWidth, index);
                 if (isNextPage) {
                     if (this.enableHeader) {
-                        taskbarPoint.y = this.layouter.headerHeight;
+                        taskbarPoint.y = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
                     } else {
                         taskbarPoint.y = 0;
                     }
@@ -489,7 +488,7 @@ export class PdfGantt extends PdfTreeGrid {
                 cumulativeHeight += rowHeight;
                 this.eventMarker.renderHeight = this.layouter.pageHeightCollection[this.currentPage].totalHeight;
                 this.parent.eventMarkerColloction.map((eventMarker: IEventMarkerInfo) => {
-                    const timelimeHeight: number = this.layouter.headerHeight;
+                    const timelimeHeight: number = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
                     if (this.currentPage !== 0) {
                         this.eventMarker.renderHeight = this.layouter.pageHeightCollection[this.currentPage].totalHeight + timelimeHeight;
                     }

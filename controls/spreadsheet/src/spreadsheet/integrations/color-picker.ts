@@ -1,4 +1,4 @@
-import { ColorPicker as ColorPickerComponent, OpenEventArgs } from '@syncfusion/ej2-inputs';
+import { ColorPicker as ColorPickerComponent, OpenEventArgs, BeforeOpenCloseEventArgs } from '@syncfusion/ej2-inputs';
 import { ColorPickerEventArgs, ModeSwitchEventArgs, PaletteTileEventArgs } from '@syncfusion/ej2-inputs';
 import { addClass, L10n } from '@syncfusion/ej2-base';
 import { Spreadsheet } from '../base/index';
@@ -33,7 +33,7 @@ export class ColorPicker {
             locale: this.parent.locale,
             cssClass: 'e-spreadsheet-color-popup',
             beforeTileRender: tileRenderHandler,
-            beforeClose: (): void => this.beforeCloseHandler(this.fontColorPicker),
+            beforeClose: (args: BeforeOpenCloseEventArgs): void => this.beforeCloseHandler(this.fontColorPicker, args),
             open: this.openHandler.bind(this),
             beforeModeSwitch: (args: ModeSwitchEventArgs): void => this.beforeModeSwitch(this.fontColorPicker, args),
             change: (args: ColorPickerEventArgs): void => {
@@ -70,7 +70,7 @@ export class ColorPicker {
             cssClass: 'e-spreadsheet-color-popup',
             open: this.openHandler.bind(this),
             beforeTileRender: tileRenderHandler,
-            beforeClose: (): void => this.beforeCloseHandler(this.filColorPicker),
+            beforeClose: (args: BeforeOpenCloseEventArgs): void => this.beforeCloseHandler(this.filColorPicker, args),
             beforeModeSwitch: (args: ModeSwitchEventArgs): void => this.beforeModeSwitch(this.filColorPicker, args),
             change: (args: ColorPickerEventArgs): void => {
                 const color: string = this.filColorPicker.getValue(args.currentValue.rgba);
@@ -105,10 +105,18 @@ export class ColorPicker {
         (args.element.querySelector('.e-mode-switch-btn') as HTMLElement).title =
             (this.parent.serviceLocator.getService(locale) as L10n).getConstant('MoreColors');
     }
-    private beforeCloseHandler(inst: ColorPickerComponent): void {
+    private beforeCloseHandler(inst: ColorPickerComponent, args: BeforeOpenCloseEventArgs): void {
         if (!inst.modeSwitcher) { inst.setProperties({ modeSwitcher: true }, true); }
         if (inst.showButtons) { inst.setProperties({ showButtons: false }, true); }
-        focus(inst.element.parentElement.querySelector('.e-split-colorpicker'));
+        if (args && args.event && (args.event as MouseEvent).type === 'keydown') {
+            focus(inst.element.parentElement.querySelector('.e-split-colorpicker'));
+        } else {
+            getUpdateUsingRaf((): void => {
+                if (this.parent && !this.parent.isEdit) {
+                    focus(this.parent.element);
+                }
+            });
+        }
     }
     private beforeModeSwitch(inst: ColorPickerComponent, args: ModeSwitchEventArgs): void {
         const l10n: L10n = this.parent.serviceLocator.getService(locale);

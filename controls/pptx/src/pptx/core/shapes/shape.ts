@@ -7,8 +7,8 @@ import { ColorValue } from '../theme/color-value';
 /**
  * Shape handle bound to a live shape-tree element.
  */
-import { Picture, PictureMediaAccess } from '../pictures/index';
-import { ReplaceImageDataOptions } from '../pictures/retarget-embedded';
+import { Picture } from '../pictures/picture';
+import { PictureMediaAccess } from '../pictures/media-access';
 import { readPlaceholderInfo } from '../placeholders/parse-ph';
 import { PlaceholderInfo } from '../placeholders/placeholder-info';
 import { PML_NS } from '../presentation/constants';
@@ -17,7 +17,7 @@ import { detectGraphicKind } from '../registry/feature-registry';
 import { readGroupChildSpaceFromElement, readShapeXfrm, DirectTransform, GroupChildSpace } from '../resolve/read-xfrm';
 import { SecurityLimits } from '../security/limits';
 import { OoxmlElement } from '../xml/index';
-import { findTxBody, TextBody } from '../text/index';
+import { findTxBody, TextBody } from '../text/text-body';
 import { Paragraph } from '../text/paragraph';
 import { TextPart } from '../text/text-part';
 import { HyperlinkView } from '../slideimplementation/slide';
@@ -26,6 +26,7 @@ import { TextUnderlineTypeValue } from '../text/font-types';
 import { DML_NS } from './constants';
 import { partNameOptions, ShapeTextError } from './errors';
 import { findChild } from './dom-utils';
+import { AutoShapeTypeValue, autoShapeTypeFromPrst } from './auto-shape-type';
 import { ConnectorEnds, DirectGeometry, GeometryKind } from './connector-geometry-types';
 import { DirectFill, DirectLine, ResolvedFill, ShapeStyleRefs } from './fill-line-types';
 import { readConnectorEndsFromElement, readDirectGeometryFromElement, readGeometryKindFromElement } from './read-connector-geometry';
@@ -141,6 +142,18 @@ export class Shape {
      */
     static materializer: ShapeMaterializer | undefined;
     /**
+     * Optional hook registered by `Picture` to materialize `p:pic` elements as {@link Picture}.
+     *
+     * @internal
+     */
+    static pictureMaterializer: ShapeMaterializer | undefined;
+    /**
+     * Set by the pictures module after `Picture` is defined. Avoids a cycle:
+     * `Picture` extends `Shape`, and this file must not import `Picture`.
+     *
+     * @internal
+     */
+    /**
      * Builds the handle the slide walk exposes. Pictures are {@link Picture}.
      * A registered materializer may return a feature subclass. Does not mutate XML.
      *
@@ -149,9 +162,12 @@ export class Shape {
     static create(element: OoxmlElement, elementKind: ShapeElementKind, id: string, name: string, limits: SecurityLimits,
                   partName?: string, media?: PictureMediaAccess, groupDepth: number = 0, onMutate?: () => void,
                   hostRoot?: OoxmlElement, groupAncestors: ReadonlyArray<OoxmlElement> = []): Shape {
-        if (elementKind === 'pic') {
-            return new PictureShape(element, elementKind, id, name, limits, partName, media, groupDepth, onMutate,
-                hostRoot, groupAncestors);
+        if (elementKind === 'pic' && Shape.pictureMaterializer !== undefined) {
+            const picture: Shape | undefined = Shape.pictureMaterializer(element, elementKind, id, name, limits, partName,
+                media, groupDepth, onMutate, hostRoot, groupAncestors);
+            if (picture !== undefined) {
+                return picture;
+            }
         } 
         const materialize: ShapeMaterializer | undefined = Shape.materializer;
         if (materialize !== undefined) {
@@ -377,22 +393,7 @@ export class Shape {
         if (this._elementKind !== 'pic') {
             return undefined;
         }
-        const mutation: {
-            hostRoot?: OoxmlElement;
-            partName?: string;
-            limits?: SecurityLimits;
-            onMutate?: () => void;
-        } = { limits: this.limits };
-        if (this.hostRoot !== undefined) {
-            mutation.hostRoot = this.hostRoot;
-        }
-        if (this._partName !== undefined) {
-            mutation.partName = this._partName;
-        }
-        if (this.onMutate !== undefined) {
-            mutation.onMutate = this.onMutate;
-        }
-        return new Picture(this.element, this.media, mutation);
+        return this as unknown as Picture;
     }
     /**
      * True when this shape carries a direct `p:ph` under `nvPr`.
@@ -659,6 +660,25 @@ export class Shape {
         return readDirectGeometryFromElement(this.element);
     }
     /**
+     * Public auto-shape kind for a preset geometry this library knows.
+     *
+     * @remarks
+     * Read from `a:prstGeom/@prst` via {@link autoShapeTypeFromPrst}. Custom
+     * geometry, missing geometry, and `ST_ShapeType` tokens that are not in
+     * {@link AutoShapeType} return `undefined` and are left unchanged.
+     * `ellipse` is {@link AutoShapeType.Circle} only when `cNvPr/@name` is
+     * `"Circle"`; otherwise it is {@link AutoShapeType.Oval}.
+     * Citation: Transitional `dml-main.xsd` `ST_ShapeType` (~1717).
+     * @returns {AutoShapeTypeValue | undefined} Public kind, or `undefined` when unmapped.
+     */
+    get autoShapeType(): AutoShapeTypeValue | undefined {
+        const geometry: DirectGeometry = this.geometry;
+        if (geometry.kind !== 'preset') {
+            return undefined;
+        }
+        return autoShapeTypeFromPrst(geometry.preset, this.name);
+    }
+    /**
      * Returns the text body or throws when the shape has no `txBody`.
      *
      * @throws {ShapeTextError} When no text body is present.
@@ -889,39 +909,3 @@ function applyAddTextOptions(run: TextPart, options: AddTextOptions): void {
     }
 
 }
-/**
- * `p:pic` on `slide.shapes`. Extends {@link Shape}. The public picture cast is
- * {@link Picture}: this class's prototype chain includes `Picture`, so
- * `slide.shapes[n] as Picture` and `instanceof Picture` succeed, and
- * {@link Picture.replaceImageData} runs on this instance. `asPicture()` returns
- * `this`. A table or auto-shape is not a `Picture`.
- *
- * @public
- */
-export class PictureShape extends Shape {
-    /**
-     * Replaces the embedded image. Same write as {@link Picture.replaceImageData}.
-     *
-     * @param options - New image octets. Content type is inferred from magic bytes.
-     * @returns {void} Nothing.
-     */
-    replaceImageData(options: ReplaceImageDataOptions): void {
-        const picture: Picture | undefined = this.asPicture();
-        if (picture === undefined) {
-            return;
-        }
-        picture.replaceImageData(options);
-    }
-    /**
-     * Embedded image octets, or `undefined` when there is no `r:embed`.
-     *
-     * @returns {Uint8Array | undefined} A copy of the media part.
-     */
-    readEmbeddedBytes(): Uint8Array | undefined {
-        const picture: Picture | undefined = this.asPicture();
-        if (picture === undefined) {
-            return undefined;
-        }
-        return picture.readEmbeddedBytes();
-    }
-}   

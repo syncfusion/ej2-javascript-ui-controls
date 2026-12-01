@@ -2,7 +2,17 @@
 
 ## [Unreleased]
 
-## 35.2.13 (2026-11-24)
+## 35.2.15 (2026-12-01)
+
+### Pivot Table
+
+#### Features
+
+- Support has been added for exporting the Pivot Table as HTML and PNG, JPEG, and SVG images, allowing users to share the rendered table, chart, or both views.
+- Support has been introduced for directional running totals, allowing values to accumulate from left to right across columns or from top to bottom down rows. Users can configure the direction through the value field settings popup for running totals and percentage of running totals with relational data.
+- Full screen view support has been added to the Pivot Table, allowing users to expand the table, chart, or both views to fill the viewport and restore the original layout using the toolbar or the `setFullScreen` method.
+
+## 35.2.14 (2026-11-26)
 
 ### Pivot Table
 

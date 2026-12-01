@@ -134,6 +134,12 @@ export class _TrueTypeReader {
      * @private
      */
     _isOpenType: boolean = false;
+    /**
+     * Alphabet used to generate random subset font name prefixes.
+     *
+     * @private
+     */
+    readonly _nameString: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     get macintosh(): Dictionary<number, _TrueTypeGlyph> {
         if (this._macintoshDictionary === null || typeof this._macintoshDictionary === 'undefined') {
             this._macintoshDictionary = new Dictionary<number, _TrueTypeGlyph>();
@@ -1535,6 +1541,21 @@ export class _TrueTypeReader {
             }
         }
         return glyph;
+    }
+    /**
+     * Generates a random subset prefix combined with the postscript font name.
+     *
+     * @returns {string} A random 6 character subset prefix plus postscript name.
+     */
+    _getFontName(): string {
+        let builder: string = '';
+        for (let i: number = 0; i < 6; i++) {
+            const index: number = Math.floor(Math.random() * (25 - 0 + 1)) + 0;
+            builder += this._nameString[<number>index];
+        }
+        builder += '+';
+        builder += this._metrics._postScriptName;
+        return builder.toString();
     }
 }
 /**

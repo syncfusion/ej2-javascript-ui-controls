@@ -99,6 +99,8 @@ export const multiLevelLabelRender: string = 'multiLevelLabelRender';
 /** @hidden */
 export const beforePrint: string = 'beforePrint';
 /** @hidden */
+export const chartBeforePrint: string = 'chartBeforePrint';
+/** @hidden */
 export const printComplete: string = 'printComplete';
 /** @hidden */
 export const animationComplete: string = 'animationComplete';

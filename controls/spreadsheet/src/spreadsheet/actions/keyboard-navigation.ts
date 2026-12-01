@@ -1138,11 +1138,18 @@ export class KeyboardNavigation {
                 if (scrollToCell) {
                     const viewPortHeight: number = cont.getBoundingClientRect().height;
                     const rowsHeight: number = getRowsHeight(sheet, paneTopLeftIdxes[0], actIdxes[0], true);
-                    if (rowsHeight > viewPortHeight * 2) {
-                        cont.scrollTop = offsetTopSize + rowsHeight - viewPortHeight;
-                    } else {
-                        cont.scrollTop = offsetTopSize + rowsHeight - getRowHeight(sheet, actIdxes[0], true);
+                    const scrollTop: number = offsetTopSize + rowsHeight - (rowsHeight > viewPortHeight * 2 ?
+                        viewPortHeight : getRowHeight(sheet, actIdxes[0], true));
+                    if (this.parent.scrollSettings.enableVirtualization) {
+                        const vTrack: HTMLElement = cont.querySelector('.e-virtualtrack') as HTMLElement;
+                        const vHeight: number = parseFloat(vTrack.style.height);
+                        const scrollableSize: number = scrollTop + this.parent.getContentTable().getBoundingClientRect().height;
+                        if (scrollableSize > vHeight) {
+                            vTrack.style.height = `${scrollableSize + 10}px`;
+                            getUpdateUsingRaf((): void => { vTrack.style.height = `${vHeight}px`; });
+                        }
                     }
+                    cont.scrollTop = scrollTop;
                     focus(this.parent.element);
                 } else {
                     cont.scrollTop = offsetTopSize + getRowsHeight(sheet, viewportBtmIdx, actIdxes[0], true);

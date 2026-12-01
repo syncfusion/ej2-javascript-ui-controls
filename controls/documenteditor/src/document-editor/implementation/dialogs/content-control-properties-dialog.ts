@@ -1,10 +1,10 @@
 import { ListView } from '@syncfusion/ej2-lists';
 import { Button, ChangeEventArgs, CheckBox } from '@syncfusion/ej2-buttons';
 import { createElement, L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { ContentControl, ContentControlListItems, ElementBox } from '../viewer/page';
+import { ContentControl, ContentControlListItems, ElementBox, WCharacterFormat } from '@syncfusion/ej2-docx-renderer';
+
 import { ColorPicker, ColorPickerEventArgs, TextBox } from '@syncfusion/ej2-inputs';
 import { TextPosition } from '../selection/selection-helper';
-import { WCharacterFormat } from '../format';
 import { DocumentHelper } from '../viewer';
 
 export class ContentControlPropertiesDialog {

@@ -549,8 +549,10 @@ export class Sort implements IAction {
         const fieldNames: string[] = this.parent.getColumns().map((c: Column) => c.field);
         for (const col of this.sortedColumns) {
             if (fieldNames.indexOf(col) === -1) { continue; }
+            const sortColumn: SortDescriptorModel = this.getSortColumnFromField(col);
+            if (!sortColumn || !sortColumn.direction) { continue; }
             const header: Element = this.parent.getColumnHeaderByField(col);
-            this.aria.setSort(<HTMLElement>header, (this.getSortColumnFromField(col).direction).toLowerCase() as SortDirection);
+            this.aria.setSort(<HTMLElement>header, sortColumn.direction.toLowerCase() as SortDirection);
         }
     }
 

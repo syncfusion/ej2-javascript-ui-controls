@@ -1299,6 +1299,8 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
     private fullScreenPendingScroll: FullScreenScrollState[];
     private fullScreenStatus: HTMLElement;
     private fullScreenKeyHandler: (event: KeyboardEvent) => void;
+    private nativeFullScreenHandler: () => void;
+    private isNativeFullScreen: boolean = false;
     private static fullScreenOverflow: Map<HTMLElement, FullScreenOverflowState> = new Map<HTMLElement, FullScreenOverflowState>();
     private defaultLocale: object;
     private timeOutObj: ReturnType<typeof setTimeout>;
@@ -2307,6 +2309,13 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
     public printComplete: EmitType<object>;
 
     /**
+     * @event chartBeforePrint
+     * @hidden
+     */
+    @Event()
+    protected chartBeforePrint: EmitType<IPrintEventArgs>;
+
+    /**
      * @event animationComplete
      * @hidden
      */
@@ -3242,7 +3251,7 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
         this.contextMenuOpen = this.gridSettings.contextMenuOpen ? this.gridSettings.contextMenuOpen : undefined;
         this.beforePdfExport = this.gridSettings.beforePdfExport ? this.gridSettings.beforePdfExport : undefined;
         this.beforeExcelExport = this.gridSettings.beforeExcelExport ? this.gridSettings.beforeExcelExport : undefined;
-        this.beforePrint = this.chartSettings.beforePrint ? this.chartSettings.beforePrint : undefined;
+        this.chartBeforePrint = this.chartSettings.beforePrint ? this.chartSettings.beforePrint : undefined;
         this.animationComplete = this.chartSettings.animationComplete ? this.chartSettings.animationComplete : undefined;
         this.legendRender = this.chartSettings.legendRender ? this.chartSettings.legendRender : undefined;
         this.textRender = this.chartSettings.textRender ? this.chartSettings.textRender : undefined;
@@ -4247,6 +4256,9 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
         }
         let isRequireRefresh: boolean = false;
         for (const prop of Object.keys(newProp)) {
+            if (prop === 'dataSourceSettings' && PivotUtil.isValueInstanceIdOnlyUpdate(newProp.dataSourceSettings)) {
+                continue;
+            }
             switch (prop) {
             case 'dataSourceSettings':
             case 'hyperlinkSettings':
@@ -5959,6 +5971,14 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
                     vWidth, horiScrollHeight, enableOptimizedRendering);
 
             }
+            if (this.isFullScreen && this.currentView !== 'Chart') {
+                this.renderModule.calculateGridHeight(true);
+                setTimeout(() => {
+                    if (!this.isDestroyed && this.isFullScreen && this.grid && this.currentView !== 'Chart') {
+                        this.renderModule.calculateGridHeight(true);
+                    }
+                });
+            }
             if (this.currentView !== 'Chart') {
                 this.grid.hideScroll();
             }
@@ -7134,6 +7154,7 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
             this.updateFullScreenViews();
             this.fullScreenKeyHandler = this.onFullScreenKeyDown.bind(this);
             document.addEventListener('keydown', this.fullScreenKeyHandler, true);
+            this.requestNativeFullScreen();
         } else {
             this.clearFullScreen();
             if (this.pivotChartModule) {
@@ -7182,7 +7203,69 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
         });
     }
 
+    private requestNativeFullScreen(): void {
+        // The document element is used (not this.element) so body-level popups and dialogs stay visible.
+        const root: any = document.documentElement;
+        const request: () => any = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+        if (!request || this.isNativeFullScreen) {
+            return;
+        }
+        this.nativeFullScreenHandler = () => {
+            const active: Element = this.getNativeFullScreenElement();
+            if (active) {
+                this.isNativeFullScreen = true;
+            } else if (this.isNativeFullScreen) {
+                // Esc or the browser's exit control left native full screen.
+                this.isNativeFullScreen = false;
+                this.setFullScreen(false);
+            }
+        };
+        ['fullscreenchange', 'webkitfullscreenchange', 'MSFullscreenChange'].forEach((name: string) => {
+            document.addEventListener(name, this.nativeFullScreenHandler);
+        });
+        try {
+            const result: any = request.call(root);
+            if (result && result.catch) {
+                // Denied (for example without a user gesture): the in-page full screen remains active.
+                result.catch(() => { this.removeNativeFullScreenListener(); });
+            }
+        } catch (e) {
+            this.removeNativeFullScreenListener();
+        }
+    }
+
+    private getNativeFullScreenElement(): Element {
+        const doc: any = document;
+        return doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement || null;
+    }
+
+    private removeNativeFullScreenListener(): void {
+        if (this.nativeFullScreenHandler) {
+            ['fullscreenchange', 'webkitfullscreenchange', 'MSFullscreenChange'].forEach((name: string) => {
+                document.removeEventListener(name, this.nativeFullScreenHandler);
+            });
+            this.nativeFullScreenHandler = null;
+        }
+    }
+
+    private exitNativeFullScreen(): void {
+        const wasNative: boolean = this.isNativeFullScreen;
+        this.isNativeFullScreen = false;
+        this.removeNativeFullScreenListener();
+        const doc: any = document;
+        if (wasNative && this.getNativeFullScreenElement()) {
+            const exit: () => any = doc.exitFullscreen || doc.webkitExitFullscreen || doc.msExitFullscreen;
+            try {
+                const result: any = exit && exit.call(doc);
+                if (result && result.catch) {
+                    result.catch(() => { /* already exited */ });
+                }
+            } catch (e) { /* already exited */ }
+        }
+    }
+
     private clearFullScreen(): void {
+        this.exitNativeFullScreen();
         if (this.fullScreenKeyHandler) {
             document.removeEventListener('keydown', this.fullScreenKeyHandler, true);
             this.fullScreenKeyHandler = null;

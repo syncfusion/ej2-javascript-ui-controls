@@ -1,19 +1,15 @@
 import { Dialog } from '@syncfusion/ej2-popups';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { createElement, L10n } from '@syncfusion/ej2-base';
-import { LayoutViewer } from '../index';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 
-import { WCharacterFormat, WParagraphFormat } from '../format/index';
-import { WList } from '../list/list';
-import { WAbstractList } from '../list/abstract-list';
-import { WListLevel } from '../list/list-level';
-import { WLevelOverride } from '../list/level-override';
-import { FollowCharacterType, ListLevelPattern } from '../../base/index';
+import { WAbstractList, WCharacterFormat, WLevelOverride, WList, WListLevel, WParagraphFormat, ListLevelPattern } from '@syncfusion/ej2-docx-renderer';
+
+import { FollowCharacterType } from '../../base/index';
 import { DropDownList, ChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { Tooltip } from '@syncfusion/ej2-popups';
 import { ListViewModel } from './list-view-model';
-import { DocumentHelper } from '../viewer';
+import { DocumentHelper, LayoutViewer } from '../viewer';
 /**
  * The List dialog is used to create or modify lists.
  */
@@ -460,7 +456,7 @@ export class ListDialog {
     }
     private updateDialogValues(): void {
         if (isNullOrUndefined(this.listLevel.characterFormat)) {
-            this.listLevel.characterFormat = new WCharacterFormat(this.viewModel.listLevel, this.documentHelper.owner);
+            this.listLevel.characterFormat = new WCharacterFormat(this.viewModel.listLevel, this.documentHelper.owner.docxRenderer);
         }
         if (isNullOrUndefined(this.listLevel.paragraphFormat)) {
             this.listLevel.paragraphFormat = new WParagraphFormat(this.viewModel.listLevel);
@@ -531,7 +527,6 @@ export class ListDialog {
         this.restartBy.index = -1;
         this.viewModel.destroy();
     }
-
 
     /**
      * @private

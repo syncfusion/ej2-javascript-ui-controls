@@ -1,11 +1,10 @@
 import { DocumentEditor } from '../../index';
-import { WParagraphFormat } from '../index';
-import { WListLevel } from '../list/list-level';
-import { TableWidget, TableRowWidget, WTableHolder, TableCellWidget, EditRangeStartElementBox, ContentControl } from '../viewer/page';
-import { Point } from '../editor/editor-helper';
-import { WRowFormat } from '../format/row-format';
+import {
+    BookmarkElementBox, ContentControl, EditRangeStartElementBox, IWidget, Point, TableCellWidget, TableRowWidget,
+    TableWidget, WListLevel, WParagraphFormat, WRowFormat, WTableHolder
+} from '@syncfusion/ej2-docx-renderer';
+
 import { HeightType, WidthType } from '../../base';
-import { IWidget, BookmarkElementBox } from '../viewer/page';
 
 /**
  * @private
@@ -122,7 +121,7 @@ export class RowHistoryFormat {
         const targetHeight: number = isRedo ? this.finalHeight : this.originalHeight;
         row.rowFormat.height = targetHeight;
         owner.editorModule.layoutItemBlock(table, false);
-        owner.documentHelper.layout.reLayoutTable(table);
+        owner.documentHelper.docxRenderer.layout.reLayoutTable(table);
         if (this.rowFormat.heightType !== this.rowHeightType) {
             this.rowFormat.heightType = this.rowHeightType;
         }
