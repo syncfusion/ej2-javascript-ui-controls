@@ -3977,6 +3977,15 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             SortLargestToSmallest: 'Sort Largest to Smallest',
             Sort: 'Sort',
             SortIcon: 'Sort',
+            StatusBarTotalRows: 'Total Rows',
+            StatusBarFilteredRows: 'Filtered Rows',
+            StatusBarFilteredTotalRows: 'Filtered/Total Rows',
+            StatusBarSelectedRows: 'Selected Rows',
+            StatusBarSum: 'Sum',
+            StatusBarAvg: 'Avg',
+            StatusBarCount: 'Count',
+            StatusBarMin: 'Min',
+            StatusBarMax: 'Max',
             FilterDescription: 'Press Alt Down to open filter Menu',
             SortDescription: 'Press Enter to sort',
             ColumnMenuDescription: 'Press Alt Down to open Column Menu',
@@ -4805,7 +4814,9 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             this.destroyTemplate();
         }
         if (hasGridChild) { super.destroy(); }
-        this.toolTipObj.destroy();
+        if (this.toolTipObj) {
+            this.toolTipObj.destroy();
+        }
         if (this.isReact && !Browser.isIE) {
             this.element.innerHTML = '';
         }
@@ -4825,7 +4836,9 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         const gridElement: Element = this.element;
         if (!gridElement || (!gridElement.querySelector('.' + literals.gridHeader) && !gridElement.querySelector( '.' + literals.gridContent))) { return; }
         this.scrollModule.destroy();
-        this.keyboardModule.destroy();
+        if (this.keyboardModule) {
+            this.keyboardModule.destroy();
+        }
         this.focusModule.destroy();
         this.clipboardModule.destroy();
         this.printModule.destroy();

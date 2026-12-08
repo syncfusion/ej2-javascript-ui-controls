@@ -12,7 +12,8 @@
 		"@syncfusion/ej2-base": "*",
 		"@syncfusion/ej2-compression": "*",
 		"@syncfusion/ej2-office-common": "*",
-		"@syncfusion/ej2-xlsx": "*"
+		"@syncfusion/ej2-xlsx": "*",
+		"markdown-spellcheck": "^1.3.1"
 	},
 	"scripts": {
 		"build": "gulp build"

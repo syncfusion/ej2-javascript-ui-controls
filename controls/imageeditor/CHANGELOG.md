@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Image Editor
+
+#### Bug Fixes
+
+- `#I892228` - Resolved the console error that occurred when dragging a text annotation vertically in the Image Editor.
+
 ## 35.1.37 (2026-09-29)
 
 ### Image Editor

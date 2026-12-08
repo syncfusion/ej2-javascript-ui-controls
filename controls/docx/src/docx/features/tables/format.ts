@@ -3,6 +3,7 @@
  *
  * @public
  */
+import { Revision } from '../revisions/collection';
 import { createTableBordersHost, createCellBordersHost, Borders } from './borders';
 import { Paddings, PaddingsHost } from './paddings';
 import {
@@ -429,6 +430,30 @@ export class TablePositioning {
  */
 export class TableFormat {
     private readonly host: TableFormatHost;
+
+    /**
+     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     *
+     * @private
+     */
+    private revisionInternal: Revision[] = [];
+
+    /**
+     * @returns {Revision[]} A copy of the revisions stored on this format object.
+     * @private
+     */
+    listRevisionsInternal(): Revision[] {
+        return this.revisionInternal.slice();
+    }
+
+    /**
+     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceRevisionsInternal(revisions: Revision[]): void {
+        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
+    }
     private readonly bordersInstance: Borders;
     private readonly paddingsInstance: Paddings;
     private readonly positioningInstance: TablePositioning;
@@ -585,6 +610,30 @@ export class RowFormat {
     private readonly host: RowFormatHost;
 
     /**
+     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     *
+     * @private
+     */
+    private revisionInternal: Revision[] = [];
+
+    /**
+     * @returns {Revision[]} A copy of the revisions stored on this format object.
+     * @private
+     */
+    listRevisionsInternal(): Revision[] {
+        return this.revisionInternal.slice();
+    }
+
+    /**
+     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceRevisionsInternal(revisions: Revision[]): void {
+        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
+    }
+
+    /**
      * @param {RowFormatHost} host - The host.
      * @private
      */
@@ -626,6 +675,30 @@ export class RowFormat {
  */
 export class CellFormat {
     private readonly host: CellFormatHost;
+
+    /**
+     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     *
+     * @private
+     */
+    private revisionInternal: Revision[] = [];
+
+    /**
+     * @returns {Revision[]} A copy of the revisions stored on this format object.
+     * @private
+     */
+    listRevisionsInternal(): Revision[] {
+        return this.revisionInternal.slice();
+    }
+
+    /**
+     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceRevisionsInternal(revisions: Revision[]): void {
+        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
+    }
     private readonly bordersInstance: Borders;
     private readonly paddingsInstance: Paddings;
 

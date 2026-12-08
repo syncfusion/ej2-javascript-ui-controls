@@ -2080,6 +2080,7 @@ export class TextPosition {
     public moveToPreviousLine(selection: Selection, left: number): void {
         const currentIndex: string = this.getHierarchicalIndexInternal();
         const currentLine: LineWidget = selection.getLineWidgetParagraph(this.offset, this.currentWidget);
+        const previousOffset: number = this.offset;
         //Moves text position to start of line.
         this.moveToLineStartInternal(selection, true);
         if (this.currentWidget.paragraph.isInsideTable) {
@@ -2095,11 +2096,74 @@ export class TextPosition {
             const top: number = selection.getTop(prevLine);
             const point: Point = new Point(left, top);
             selection.updateTextPositionWidget(prevLine, point, this, true);
+        } else if (currentLine === prevLine) {
+            this.moveAfterLeadingEditRangeStart(previousOffset);
         }
 
         //Checks if the current position is between field result, then move to field begin.
         const selectionEndIndex: string = this.getHierarchicalIndexInternal();
         this.validateBackwardFieldSelection(currentIndex, selectionEndIndex);
+    }
+    /**
+     * In a protected document, moves the position past the edit range start marks that begin the first line of a paragraph,
+     * so that the position stays inside the editable region (similar to mouse selection).
+     *
+     * When the move started right after the marks and there is a paragraph above, the position is left before the marks
+     * so that the selection can continue into the previous paragraph or page.
+     *
+     * @private
+     * @param {number} previousOffset Specifies the offset before the move (optional)
+     * @returns {boolean} true when the position was moved after the marks
+     */
+    public moveAfterLeadingEditRangeStart(previousOffset?: number): boolean {
+        if (!this.owner.docxRenderer.isDocumentProtected || this.offset !== 0
+            || this.currentWidget !== (this.currentWidget.paragraph.childWidgets[0] as LineWidget)) {
+            return false;
+        }
+        let markLength: number = 0;
+        let inline: ElementBox = this.currentWidget.children[0];
+        while (inline instanceof EditRangeStartElementBox) {
+            markLength += inline.length;
+            inline = inline.nextNode as ElementBox;
+        }
+        if (markLength === 0) {
+            return false;
+        }
+        if (!isNullOrUndefined(previousOffset) && previousOffset <= markLength
+            && !isNullOrUndefined(this.currentWidget.paragraph.previousRenderedWidget)) {
+            return false;
+        }
+        this.offset = markLength;
+        this.updatePhysicalPosition(true);
+        return true;
+    }
+    /**
+     * In a protected document, when a backward selection ends exactly before an edit range start mark, moves the position
+     * past the mark so that the selection stays inside the editable region (similar to mouse selection).
+     * The position is not adjusted when the move began right after the mark, so the selection can still extend past it.
+     *
+     * @private
+     * @param {TextPosition} start Specifies the selection start position
+     * @param {number} previousOffset Specifies the end offset before the backward move
+     * @returns {void}
+     */
+    public moveAfterEditRangeStartInSameParagraph(start: TextPosition, previousOffset: number): void {
+        if (!this.owner.docxRenderer.isDocumentProtected || start.currentWidget.paragraph !== this.currentWidget.paragraph) {
+            return;
+        }
+        let inline: ElementBox = this.currentWidget.children[0];
+        while (inline) {
+            if (inline instanceof EditRangeStartElementBox && inline.line === this.currentWidget) {
+                const markOffset: number = this.currentWidget.getOffset(inline, 0);
+                if (markOffset === this.offset && start.offset >= markOffset + inline.length && previousOffset > markOffset + inline.length
+                    && start.currentWidget === this.currentWidget) {
+                    this.offset += inline.length;
+                    this.updatePhysicalPosition(true);
+                    return;
+                }
+            }
+            inline = inline.nextNode as ElementBox;
+        }
     }
     /**
      * @param {Selection} selection Specifies the selection

@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
-## 35.2.15 (2026-12-01)
+## 35.2.17 (2026-12-08)
+
+### PowerPoint
+
+#### Features
+
+- Added support for slide transitions, including transition effects, options, duration, and advance settings.
+
+##35.2.15 (2026-12-03)
 
 ### PowerPoint
 
@@ -14,7 +22,7 @@
 - Implemented complete AutoShapeType support with all 171 PowerPoint AutoShape types.
 - Added support for Header and Footer elements in PowerPoint presentations.
 
-##35.2.14 (2026-11-26)
+##35.2.13 (2026-11-26)
 
 ### PowerPoint
 

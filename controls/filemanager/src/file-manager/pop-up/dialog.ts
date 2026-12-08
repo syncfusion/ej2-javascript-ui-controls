@@ -1,7 +1,7 @@
 import { Dialog, BeforeOpenEventArgs, BeforeCloseEventArgs } from '@syncfusion/ej2-popups';
 import { select, isNullOrUndefined as isNOU, createElement, Internationalization, Fetch } from '@syncfusion/ej2-base';
 import { getValue, remove, selectAll } from '@syncfusion/ej2-base';
-import { IFileManager, ReadArgs, DialogOptions, FileDetails, FileDragEventArgs, BeforeImageLoadEventArgs } from '../base/interface';
+import { IFileManager, ReadArgs, DialogOptions, DialogEventArgs, FileDetails, FileDragEventArgs, BeforeImageLoadEventArgs } from '../base/interface';
 import { BeforePopupOpenCloseEventArgs, PopupOpenCloseEventArgs } from '../base/interface';
 import { createFolder } from '../common/operations';
 import * as CLS from '../base/classes';
@@ -21,7 +21,7 @@ import { CheckBox, ChangeEventArgs } from '@syncfusion/ej2-buttons';
  * @private
  */
 export function createDialog(parent: IFileManager,
-                             text: string, e?: ReadArgs | SelectedEventArgs, details?: FileDetails): void {
+                             text: string, e?: ReadArgs | SelectedEventArgs | DialogEventArgs, details?: FileDetails): void {
     const options: DialogOptions = getOptions(parent, text, e, details);
     if (isNOU(parent.dialogObj)) {
         parent.dialogObj = new Dialog({
@@ -536,7 +536,7 @@ function createInput(ele: HTMLInputElement, placeholder: string): void {
  * @returns {DialogOptions} - specifies the dialog options.
  * @private
  */
-function getOptions(parent: IFileManager, text: string, e?: ReadArgs | SelectedEventArgs,
+function getOptions(parent: IFileManager, text: string, e?: ReadArgs | SelectedEventArgs | DialogEventArgs,
                     details?: FileDetails): DialogOptions {
     const options: DialogOptions = {
         header: '', content: '', buttons: [], dialogName: ''
@@ -683,6 +683,39 @@ function getOptions(parent: IFileManager, text: string, e?: ReadArgs | SelectedE
                 }
             }
         ];
+        break;
+    case 'WebMcpConfirm':
+        options.dialogName = 'WebMcpConfirm';
+        options.header = getLocaleText(parent, 'Header-WebMcp-Confirmation');
+        options.content = '<div class="e-fe-confirm-message">' +
+            (<DialogEventArgs>e).message + '</div>';
+        options.buttons = [
+            {
+                buttonModel: { isPrimary: true, content: getLocaleText(parent, 'Button-Yes') },
+                click: () => {
+                    if (typeof parent.webMcpConfirmSettle === 'function') {
+                        parent.webMcpConfirmSettle(true);
+                    }
+                    parent.dialogObj.hide();
+                }
+            },
+            {
+                buttonModel: { content: getLocaleText(parent, 'Button-No') },
+                click: () => {
+                    // The `close` callback will run after `hide()` and
+                    // settle(false) there. Don't settle here to avoid
+                    // double-resolve.
+                    parent.dialogObj.hide();
+                }
+            }
+        ];
+        // Replaces the default `options.close = ...` for this case only.
+        options.close = () => {
+            triggerPopupClose(parent, parent.dialogObj, options.dialogName);
+            if (typeof parent.webMcpConfirmSettle === 'function') {
+                parent.webMcpConfirmSettle(false);
+            }
+        };
         break;
     }
     return options;

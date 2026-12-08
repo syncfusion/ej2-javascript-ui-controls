@@ -1177,6 +1177,34 @@ function ensureParagraphSectionBreakModel(paragraph: Paragraph): PageSetup | und
 }
 
 /**
+ * Accepts or rejects the tracked change (`w:sectPrChange`) held by a section's properties.
+ * Accepting keeps the current properties; rejecting restores the previous ones stored in the change.
+ *
+ * @param {PageSetup} setup - The section properties.
+ * @param {boolean} acceptChange - True to accept, false to reject.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function resolveSectionPropertiesChange(setup: PageSetup, acceptChange: boolean): void {
+    const change: OpenXmlElement | undefined = setup.sectionPropertyChange();
+    if (change === undefined) {
+        return;
+    }
+    if (!acceptChange) {
+        for (const child of elementChildren(change)) {
+            if (isWml(child, 'sectPr')) {
+                const previous: PageSetup | undefined = parseSectionProperties(child);
+                if (previous !== undefined) {
+                    setup.restoreFrom(previous, elementChildren(child).map((element: OpenXmlElement) => element.localName));
+                }
+                break;
+            }
+        }
+    }
+    setup.clearSectionPropertyChange();
+}
+
+/**
  * Body-final section properties (`w:body/w:sectPr`).
  *
  * Returns the same object identity across calls once materialised.

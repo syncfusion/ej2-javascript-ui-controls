@@ -6,7 +6,6 @@ import { FeatureInline } from '../document/feature-inline';
 import { FeatureMultiPackagePart } from '../document/feature-multi-package-part';
 import { BlockContent, Paragraph } from '../document/paragraph';
 import {
-    FeatureInlineParagraphItem,
     ParagraphItem,
     TextRange,
     ParagraphItemOwner,
@@ -211,7 +210,7 @@ function releaseInlineContent(inlines: ReadonlyArray<CustomXmlInlineItem>): void
  *
  * @private
  */
-export class CustomXmlMarkup implements FeatureInline, FeatureBlock {
+export class CustomXmlMarkup extends ParagraphItem implements FeatureInline, FeatureBlock {
     /**
      * @private
      * `w:element` attribute value. */
@@ -247,6 +246,7 @@ export class CustomXmlMarkup implements FeatureInline, FeatureBlock {
         inlines: CustomXmlInlineItem[] | undefined,
         preservedXml: OpenXmlElement | undefined
     ) {
+        super();
         this.elementName = elementName;
         this.uri = uri;
         this.properties = properties;
@@ -297,6 +297,22 @@ export class CustomXmlMarkup implements FeatureInline, FeatureBlock {
         if (this.inlines !== undefined) {
             releaseInlineContent(this.inlines);
         }
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onDetached(): void {
+        this.releaseContent();
+    }
+    /**
+     * Creates a detached copy by re-parsing the serialized element.
+     *
+     * @returns {CustomXmlMarkup} The copy.
+     * @private
+     */
+    clone(): CustomXmlMarkup {
+        return parseCustomXmlMarkup(this.toOpenXml(), 'inline', detachedBodyBlockParseContext());
     }
     /**
      * @returns {OpenXmlElement} The result.
@@ -538,8 +554,8 @@ function markupFromBlocks(blocks: ReadonlyArray<BlockContent>): CustomXmlMarkup[
 function markupFromInlines(inlines: ReadonlyArray<ParagraphItem>): CustomXmlMarkup[] {
     const found: CustomXmlMarkup[] = [];
     for (const inline of inlines) {
-        if (inline instanceof FeatureInlineParagraphItem && inline.value instanceof CustomXmlMarkup) {
-            found.push(inline.value);
+        if (inline instanceof CustomXmlMarkup) {
+            found.push(inline);
         }
     }
     return found;
@@ -630,11 +646,7 @@ export function customXmlMarkupInParagraph(paragraph: Paragraph): ReadonlyArray<
  */
 export function isCustomXmlMarkupInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: CustomXmlMarkup } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === CUSTOM_XML &&
-        inline.value instanceof CustomXmlMarkup
-    );
+): inline is CustomXmlMarkup {
+    return inline instanceof CustomXmlMarkup;
 }
 registerCustomXmlFeature();

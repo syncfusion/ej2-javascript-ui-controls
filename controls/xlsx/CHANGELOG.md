@@ -2,13 +2,25 @@
 
 ## [Unreleased]
 
-## 35.2.13 (2026-11-24)
+## 35.2.17 (2026-12-08)
+
+### Excel
+
+#### Features
+
+- Added support for creating and configuring Sparkline groups in worksheets, including line, column, and 100% stacked types; source and destination ranges; empty-cell handling; point markers; and customizable colors for first, last, high, low, and negative points, with axis styling options.
+
+#### Bug Fixes
+
+- Resolved an issue where note (comment) boxes lost their width and height after saving and reopening the workbook in Excel. Notes now use the Excel default size and write an Excel-compatible anchor.
+
+## 35.2.14 (2026-11-26)
 
 ### Excel
 
 #### Bug Fixes
 
-- Resolve an issue where eval('require') Node fallbacks trigger Vite/Rollup build warnings
+- Resolve an issue where eval('require') Node fallbacks trigger Vite/Rollup build warnings.
 
 ## 35.2.12 (2026-11-18)
 

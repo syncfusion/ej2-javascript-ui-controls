@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Uploader
+
+#### Bug Fixes
+
+- `#I891741` - Fixed an issue where "Uploader component overwrites custom aria-label from htmlAttributes with hard-coded "Uploader" value" has been resolved.
+
+### Input
+
+#### Bug Fixes
+
+- `#I891431` - Resolved an accessibility issue where decorative input group icons were exposed to screen readers.
+
 ## 35.2.15 (2026-12-01)
 
 ### NumericTextBox

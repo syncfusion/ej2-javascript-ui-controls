@@ -2,7 +2,7 @@ import { ListFormat } from '../numbering/list-format';
 import { WordDocument } from './document';
 import { Math as DocMath } from '../math/math';
 import { Chart } from '../charts/chart';
-import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd } from '../bookmarks/index';
+import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd, deferredBookmarkEnds, pendingNextParagraphEnds } from '../bookmarks/index';
 import { CheckBoxFormField, DropDownFormField, TextFormField, FieldMark as ParagraphFieldMark, FieldMarkType as ParagraphFieldMarkType } from '../fields/paragraph-field';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { FeatureId } from '../../core/registry/feature-registry';
@@ -31,7 +31,7 @@ import {
     CnfStyle,
     NormalizedCnfStyle
 } from '../tables/tbl-pr';
-import { ParagraphItem, isDirectInlineFeatureItem } from './paragraph-item';
+import { ItemContentRevision, ParagraphItem } from './paragraph-item';
 import {
     ParagraphItemCollection,
     ParagraphItemCollectionHost
@@ -44,7 +44,6 @@ import {
     createStandaloneBreakItem,
     createStandaloneSymbolItem,
     createTextAndTabItems,
-    FeatureInlineParagraphItem,
     FeatureRunParagraphItem,
     OpaqueParagraphItem,
     parseTextRangeGroup,
@@ -225,6 +224,8 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     private numIdValue: number | undefined;
     private listLevelValue: number | undefined;
     private numPrExtra: OpenXmlElement[];
+    /** Preserved `w:pPrChange`. Not part of the public paragraph format. */
+    private paragraphPropertyChangeElement: OpenXmlElement | undefined;
     private sectionBreakSectPrElement: OpenXmlElement | undefined;
     /** Live section-break model from the optional sections feature (not XML). */
     private sectionBreakPropertiesModelValue: {
@@ -241,6 +242,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     private breakCharacterFormatField: CharacterFormat | undefined;
     /** Paragraph list formatting (`w:numPr`). */
     private listFormatField: any | undefined;
+    private hasBeenAttached: boolean = false;
     /**
      * Siblings created by the latest newline `appendText` on this paragraph.
      * Later paragraph-format writes on this instance are mirrored onto them
@@ -250,15 +252,17 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      */
     private newlineCohort: Paragraph[] | undefined;
     /**
-     *  @private
+     * Creates a new detached paragraph owned by `document`.
      *
-     * @param {BodyBlockParseContext | undefined} owner - The owning body or body-like host.
+     * @param {BodyBlockParseContext | undefined} owner - The owning document (or body-like host).
+     * @public
      */
-    constructor(owner: BodyBlockParseContext | undefined) {
+    constructor(owner?: BodyBlockParseContext) {
         super();
         this.legacyOwner = owner;
         this.extraAttributes = [];
         this.numPrExtra = [];
+        this.paragraphPropertyChangeElement = undefined;
         this.sectionBreakSectPrElement = undefined;
         this.paragraphItems = new ParagraphItemCollection(this);
         this.paragraphFormatField = undefined;
@@ -386,6 +390,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      */
     attach(owner: BodyBlockParseContext): void {
         this.legacyOwner = owner;
+        this.hasBeenAttached = true;
         this.paragraphItems.reattachAll();
 
         // Also trigger new BodyItem attachment if owner is a Body instance
@@ -399,6 +404,15 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
                 }
             } catch {
                 // Silent failure - owner may not support attachToBody yet
+            }
+        }
+        for (const item of this.paragraphItems.toArray()) {
+            // Shapes hosting a story need their anchoring paragraph to register nested content.
+            const leaf: { bindAnchoringParagraph?: (paragraph: Paragraph) => void } | undefined =
+                (item instanceof FeatureRunParagraphItem ? item.value : item) as
+                    { bindAnchoringParagraph?: (paragraph: Paragraph) => void } | undefined;
+            if (leaf !== undefined && typeof leaf.bindAnchoringParagraph === 'function') {
+                leaf.bindAnchoringParagraph(this);
             }
         }
     }
@@ -435,6 +449,10 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         // Fall back to legacy model for transitional code paths
         if (this.legacyOwner === undefined) {
             throw new DetachedObjectError('This paragraph is no longer in a document');
+        }
+        if (!this.hasBeenAttached) {
+            // Authoring a new paragraph (`new Paragraph(document)`) before it is placed in a body.
+            return;
         }
         this.legacyOwner.assertAttachedParagraph(this);
     }
@@ -476,6 +494,37 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      *
      * @public
      */
+    /**
+     * Preserved paragraph-property revision (`w:pPrChange`).
+     *
+     * @private
+     */
+    get paragraphPropertyChange(): OpenXmlElement | undefined {
+        return this.paragraphPropertyChangeElement;
+    }
+    set paragraphPropertyChange(value: OpenXmlElement | undefined) {
+        this.paragraphPropertyChangeElement = value;
+    }
+    /**
+     * Revision marker kept inside `w:numPr` (`w:numberingChange` or `w:ins`), if any.
+     *
+     * @returns {OpenXmlElement | undefined} The marker.
+     * @private
+     */
+    numberingRevisionMarker(): OpenXmlElement | undefined {
+        return this.numPrExtra.find((child: OpenXmlElement) => child.localName === 'numberingChange' || child.localName === 'ins');
+    }
+    /**
+     * Drops the revision marker kept inside `w:numPr`.
+     *
+     * @param {OpenXmlElement} marker - The marker to drop.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    removeNumberingRevisionMarker(marker: OpenXmlElement): void {
+        this.mutate();
+        this.numPrExtra = this.numPrExtra.filter((child: OpenXmlElement) => child !== marker);
+    }
     get styleId(): string | undefined {
         return this.styleIdValue;
     }
@@ -1293,12 +1342,12 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      *
      * @param {FeatureId} featureId - The feature id.
      * @param {FeatureInline} value - The value.
-     * @returns {ParagraphItem} The stored item (the value itself for modeled inline items, otherwise its wrapper).
+     * @returns {ParagraphItem} The stored item (the value itself).
      * @private
      */
-    appendFeatureInline(featureId: FeatureId, value: FeatureInline): ParagraphItem {
+    appendFeatureInline(featureId: FeatureId, value: ParagraphItem & FeatureInline): ParagraphItem {
         this.mutate();
-        const item: ParagraphItem = isDirectInlineFeatureItem(value) ? value : new FeatureInlineParagraphItem(featureId, value);
+        const item: ParagraphItem = value;
         this.paragraphItems.add(item);
         return item;
     }
@@ -1308,12 +1357,12 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      * @param {number} index - The index.
      * @param {FeatureId} featureId - The feature id.
      * @param {FeatureInline} value - The value.
-     * @returns {ParagraphItem} The stored item (the value itself for modeled inline items, otherwise its wrapper).
+     * @returns {ParagraphItem} The stored item (the value itself).
      * @private
      */
-    insertFeatureInlineAt(index: number, featureId: FeatureId, value: FeatureInline): ParagraphItem {
+    insertFeatureInlineAt(index: number, featureId: FeatureId, value: ParagraphItem & FeatureInline): ParagraphItem {
         this.mutate();
-        const item: ParagraphItem = isDirectInlineFeatureItem(value) ? value : new FeatureInlineParagraphItem(featureId, value);
+        const item: ParagraphItem = value;
         this.paragraphItems.insert(index, item);
         return item;
     }
@@ -1324,11 +1373,11 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      * @returns {void} Nothing is returned.
      * @private
      */
-    removeFeatureInline(value: FeatureInline): void {
+    removeFeatureInline(value: ParagraphItem & FeatureInline): void {
         this.mutate();
         const items: ParagraphItem[] = this.paragraphItems.snapshot();
         for (const [i, item] of items.entries()) {
-            if (item === (value as unknown) || (item instanceof FeatureInlineParagraphItem && item.value === value)) {
+            if (item === value) {
                 this.paragraphItems.removeAt(i);
                 return;
             }
@@ -1420,6 +1469,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         numIdValue: number | undefined;
         listLevelValue: number | undefined;
         numPrExtra: OpenXmlElement[];
+        paragraphPropertyChange?: OpenXmlElement | undefined;
         sectionBreakSectPr: OpenXmlElement | undefined;
         items: ParagraphItem[];
         paragraphFormat: ParagraphFormatSnapshot;
@@ -1430,6 +1480,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         this.numIdValue = data.numIdValue;
         this.listLevelValue = data.listLevelValue;
         this.numPrExtra = data.numPrExtra;
+        this.paragraphPropertyChangeElement = data.paragraphPropertyChange;
         this.sectionBreakSectPrElement = data.sectionBreakSectPr;
         // Detach any prior owner on incoming items so collection hydrate can attach.
         for (const item of data.items) {
@@ -1455,6 +1506,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         numIdValue: number | undefined;
         listLevelValue: number | undefined;
         numPrExtra: OpenXmlElement[];
+        paragraphPropertyChange: OpenXmlElement | undefined;
         sectionBreakSectPr: OpenXmlElement | undefined;
         items: ParagraphItem[];
         paragraphFormat: ParagraphFormatSnapshot;
@@ -1466,6 +1518,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
             numIdValue: this.numIdValue,
             listLevelValue: this.listLevelValue,
             numPrExtra: this.numPrExtra,
+            paragraphPropertyChange: this.paragraphPropertyChangeElement,
             // Prefer the live sections-feature model when present (clears preserved XML).
             sectionBreakSectPr: this.sectionBreakPropertiesModelValue !== undefined
                 ? this.sectionBreakPropertiesModelValue.toOpenXml()
@@ -1477,20 +1530,40 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     }
 
     /**
-     * Create an independent copy of this paragraph.
-     * All formatting, list format, and items are cloned.
-     *
-     * The cloned paragraph is detached and has no owner until attached to a body
-     * or section.
+     * Creates the duplicate copy of this paragraph.
      *
      * @returns {Paragraph} Cloned paragraph.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let clonedParagraph: Paragraph = paragraph.clone();
+     * document.sections[0].body.items.add(clonedParagraph);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): Paragraph {
         const cloned: Paragraph = new Paragraph(undefined);
         const snap: ReturnType<Paragraph['snapshot']> = this.snapshot();
+        const clonedRevisions: Map<ItemContentRevision, ItemContentRevision> = new Map<ItemContentRevision, ItemContentRevision>();
         const clonedItems: ParagraphItem[] = snap.items.map(
-            (item: ParagraphItem): ParagraphItem => cloneParagraphItem(item)
+            (item: ParagraphItem): ParagraphItem => {
+                const copy: ParagraphItem = cloneParagraphItem(item);
+                if (copy !== item) {
+                    // Items covered by the same revision share one copy of it.
+                    for (const revision of item.listRevisionsInternal()) {
+                        let mapped: ItemContentRevision | undefined = clonedRevisions.get(revision);
+                        if (mapped === undefined) {
+                            mapped = revision.cloneRevision();
+                            clonedRevisions.set(revision, mapped);
+                        }
+                        mapped.addMember(copy);
+                        copy.addRevisionInternal(mapped);
+                    }
+                }
+                return copy;
+            }
         );
 
         // hydrate copies the style id, list ids, and the paragraph/break formats into
@@ -1520,93 +1593,7 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
  * @private
  */
 function cloneParagraphItem(source: ParagraphItem): ParagraphItem {
-    // Clone TextRange
-    if (source instanceof TextRange) {
-        return source.clone();
-    }
-
-    // Clone Break
-    if (source instanceof Break) {
-        return new Break(source.breakType, source.clear, source.extras);
-    }
-
-    // Clone Symbol
-    if (source instanceof Symbol) {
-        return new Symbol(source.font, source.char);
-    }
-
-    // Clone Tab
-    if (source instanceof Tab) {
-        return new Tab();
-    }
-
-    // Clone CarriageReturn
-    if (source instanceof CarriageReturn) {
-        return new CarriageReturn();
-    }
-
-    // Clone FeatureRunParagraphItem - try to clone wrapped FeatureRunLeaf values
-    // Picture, DrawingShape, and other FeatureRunLeaf types should implement clone()
-    if (source instanceof FeatureRunParagraphItem) {
-        const wrappedValue: FeatureRunLeaf = source.value;
-        const clonedValue: FeatureRunLeaf = cloneFeatureRunLeaf(wrappedValue);
-        return new FeatureRunParagraphItem(source.featureId, clonedValue);
-    }
-
-    // Clone FeatureInlineParagraphItem - try to clone wrapped FeatureInline values
-    // ContentControl and other FeatureInline types should implement clone()
-    if (source instanceof FeatureInlineParagraphItem) {
-        const wrappedValue: FeatureInline = source.value;
-        const clonedValue: FeatureInline = cloneFeatureInline(wrappedValue);
-        return new FeatureInlineParagraphItem(source.featureId, clonedValue);
-    }
-
-    // For OpaqueParagraphItem, preserve as-is (unmodeled XML)
-    if (source instanceof OpaqueParagraphItem) {
-        return source;
-    }
-
-    // Fallback: return as-is (should not reach here in normal operation)
-    return source;
-}
-
-/**
- * Clone a FeatureRunLeaf value (Picture, DrawingShape, Field, etc.).
- * Checks instanceof and calls clone() if available.
- *
- * @param {FeatureRunLeaf} source - The feature run leaf to clone
- * @returns {FeatureRunLeaf} Cloned value or preserved if clone not available
- * @private
- */
-function cloneFeatureRunLeaf(source: FeatureRunLeaf): FeatureRunLeaf {
-    // Import types dynamically to avoid circular dependencies
-    // Check by class name pattern rather than instanceof to keep dependencies minimal
-    const cloneable: { clone?: () => FeatureRunLeaf } = source as { clone?: () => FeatureRunLeaf };
-    if (typeof cloneable.clone === 'function') {
-        // Picture, DrawingShape, Field, FieldMark, and other cloneable types
-        return cloneable.clone();
-    }
-    // Preserve as-is if not cloneable
-    return source;
-}
-
-/**
- * Clone a FeatureInline value (ContentControl, etc.).
- * Checks instanceof and calls clone() if available.
- *
- * @param {FeatureInline} source - The feature inline to clone
- * @returns {FeatureInline} Cloned value or preserved if clone not available
- * @private
- */
-function cloneFeatureInline(source: FeatureInline): FeatureInline {
-    // Check if clone method exists and call it
-    const cloneable: { clone?: () => FeatureInline } = source as { clone?: () => FeatureInline };
-    if (typeof cloneable.clone === 'function') {
-        // InlineContentControl and other cloneable types
-        return cloneable.clone();
-    }
-    // Preserve as-is if not cloneable
-    return source;
+    return source.clone();
 }
 
 function parseDecimalVal(raw: string | undefined): number | undefined {
@@ -1676,6 +1663,10 @@ function parseParagraph(el: OpenXmlElement, owner: BodyBlockParseContext): Parag
                     sectionBreakSectPr = prop;
                     continue;
                 }
+                if (isWml(prop, 'pPrChange')) {
+                    paragraph.paragraphPropertyChange = prop;
+                    continue;
+                }
             }
             // format-owned pPr interpretation (skips pStyle/numPr/rPr/sectPr).
             formatSnap = parseParagraphFormat(child);
@@ -1706,9 +1697,7 @@ function parseParagraph(el: OpenXmlElement, owner: BodyBlockParseContext): Parag
         }
         const feature: FeatureInlineContent = tryParseFeatureInline(child);
         if (feature !== undefined) {
-            items.push(isDirectInlineFeatureItem(feature.value)
-                ? feature.value
-                : new FeatureInlineParagraphItem(feature.featureId, feature.value));
+            items.push(feature.value);
             continue;
         }
         items.push(new OpaqueParagraphItem(child));
@@ -1717,12 +1706,23 @@ function parseParagraph(el: OpenXmlElement, owner: BodyBlockParseContext): Parag
     if (paragraphItemsPostProcessor !== undefined) {
         paragraphItemsPostProcessor(items);
     }
+    // Insertions and deletions are stored on the items they cover instead of a wrapper item.
+    for (let i: number = items.length - 1; i >= 0; i -= 1) {
+        // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
+        const candidate: ParagraphItem = items[i]!;
+        type Expandable = { kind?: unknown; expandToItems?: () => ParagraphItem[] };
+        const wrapped: Expandable = candidate as Expandable;
+        if (typeof wrapped.expandToItems === 'function' && (wrapped.kind === 'ins' || wrapped.kind === 'del')) {
+            items.splice(i, 1, ...wrapped.expandToItems());
+        }
+    }
     paragraph.hydrate({
         extraAttributes: el.attributes,
         styleIdValue: styleIdValue,
         numIdValue: numIdValue,
         listLevelValue: listLevelValue,
         numPrExtra: numPrExtra,
+        paragraphPropertyChange: paragraph.paragraphPropertyChange,
         sectionBreakSectPr: sectionBreakSectPr,
         items: items,
         paragraphFormat: formatSnap !== undefined
@@ -1748,6 +1748,7 @@ export function serializeParagraph(paragraph: Paragraph): OpenXmlElement {
         numIdValue: number;
         listLevelValue: number;
         numPrExtra: OpenXmlElement[];
+        paragraphPropertyChange: OpenXmlElement | undefined;
         sectionBreakSectPr: OpenXmlElement;
         items: ParagraphItem[];
         paragraphFormat: ParagraphFormatSnapshot;
@@ -1787,11 +1788,33 @@ export function serializeParagraph(paragraph: Paragraph): OpenXmlElement {
     for (const element of formatChildren) {
         pPrChildren.push(element);
     }
+    if (snap.paragraphPropertyChange !== undefined) {
+        pPrChildren.push(snap.paragraphPropertyChange);
+    }
     const children: OpenXmlElement[] = [];
     if (pPrChildren.length > 0) {
         children.push(wmlElement('pPr', { children: pPrChildren }));
     }
-    const itemXml: OpenXmlElement[] = serializeParagraphItems(snap.items);
+    // Ends deferred to a structural boundary are emitted by the enclosing serializer;
+    // ends stored in the previous row for this paragraph are emitted after its leading starts.
+    const deferred: BookmarkEnd[] = deferredBookmarkEnds(paragraph);
+    const fromPreviousRow: BookmarkEnd[] = pendingNextParagraphEnds(paragraph);
+    const paragraphItems: ParagraphItem[] = [];
+    let injected: boolean = fromPreviousRow.length === 0;
+    for (const item of snap.items) {
+        if (item instanceof BookmarkEnd && deferred.indexOf(item) !== -1) {
+            continue;
+        }
+        if (!injected && !(item instanceof BookmarkStart)) {
+            paragraphItems.push(...fromPreviousRow);
+            injected = true;
+        }
+        paragraphItems.push(item);
+    }
+    if (!injected) {
+        paragraphItems.push(...fromPreviousRow);
+    }
+    const itemXml: OpenXmlElement[] = serializeParagraphItems(paragraphItems);
     for (const element of itemXml) {
         children.push(element);
     }
@@ -1820,6 +1843,7 @@ export function shouldEmitPageBreakAfterParagraph(paragraph: Paragraph): boolean
         numIdValue: number;
         listLevelValue: number;
         numPrExtra: OpenXmlElement[];
+        paragraphPropertyChange: OpenXmlElement | undefined;
         sectionBreakSectPr: OpenXmlElement;
         items: ParagraphItem[];
         paragraphFormat: ParagraphFormatSnapshot;

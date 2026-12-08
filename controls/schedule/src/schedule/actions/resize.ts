@@ -5,15 +5,21 @@ import { ActionBase } from '../actions/action-base';
 import { MonthEvent } from '../event-renderer/month';
 import { YearEvent } from '../event-renderer/year';
 import * as util from '../base/util';
+const MINUTES_PER_DAY: number = 1440;
 import * as event from '../base/constant';
 import * as cls from '../base/css-constant';
 import { View } from '../base/type';
+
+const EXACT_MIN_INTERVAL: number = 30;
+const EXACT_YEAR_MIN_INTERVAL: number = 1440;
 
 /**
  * Schedule events resize actions
  */
 export class Resize extends ActionBase {
     private isExactIntervalSnap: boolean = false;
+    private isExactAnchorSnap: boolean = false;
+    private isExactAllDay: boolean = false;
 
     public wireResizeEvent(element: HTMLElement): void {
         const resizeElement: HTMLElement[] = [].slice.call(element.querySelectorAll('.' + cls.EVENT_RESIZE_CLASS));
@@ -70,6 +76,7 @@ export class Resize extends ActionBase {
         this.parent.trigger(event.resizeStart, resizeArgs, (resizeEventArgs: ResizeEventArgs) => {
             if (resizeEventArgs.cancel) {
                 this.isExactIntervalSnap = false;
+                this.isExactAllDay = false;
                 return;
             }
             this.actionClass('addClass');
@@ -102,9 +109,22 @@ export class Resize extends ActionBase {
             this.actionObj.groupIndex = parseInt(this.actionObj.element.getAttribute('data-group-index') || '0', 10);
             // Exact mode places the dragged edge from the cursor with minute precision unless the application sets its own interval
             const isExact: boolean = this.parent.eventBase.isExactDayCellView() || this.parent.eventBase.isExactGroupedYear();
+            // A timed event in Exact mode never snaps finer than 30 minutes (see drag.ts); a larger application interval is kept
+            const isTimedExact: boolean = isExact && !eventObj[this.parent.eventFields.isAllDay];
             const isMinutePlacement: boolean = isExact && !isIntervalSet;
-            this.actionObj.interval = isMinutePlacement ? 1 : resizeEventArgs.interval;
-            this.isExactIntervalSnap = isExact && (isMinutePlacement || this.actionObj.interval > 0);
+            // a grouped Timeline year cell is a month, so a timed edge moves by whole days there
+            const minInterval: number = this.parent.eventBase.isExactGroupedYear() ? EXACT_YEAR_MIN_INTERVAL : EXACT_MIN_INTERVAL;
+            this.actionObj.interval = isTimedExact ? Math.max(minInterval, isIntervalSet ? resizeEventArgs.interval : 0) :
+                (isMinutePlacement ? 1 : resizeEventArgs.interval);
+            // the default interval and intervals of a day or more keep the time of the event; a smaller configured interval snaps to the clock
+            this.isExactAnchorSnap = isTimedExact;
+            this.isExactIntervalSnap = isExact && (isTimedExact || isMinutePlacement || this.actionObj.interval > 0);
+            // An all-day edge moves by whole days (the end is the exclusive midnight after the hovered day), like in Slot mode
+            this.isExactAllDay = isExact && !!eventObj[this.parent.eventFields.isAllDay];
+            if (this.isExactAllDay) {
+                this.actionObj.interval = MINUTES_PER_DAY;
+                this.isExactIntervalSnap = true;
+            }
             this.actionObj.scroll = resizeEventArgs.scroll;
             this.actionObj.start = new Date((eventObj[this.parent.eventFields.startTime] as Date).getTime());
             this.actionObj.end = new Date((eventObj[this.parent.eventFields.endTime] as Date).getTime());
@@ -273,9 +293,10 @@ export class Resize extends ActionBase {
      * rounded to the interval in minutes (REQ-PLACE-009).
      *
      * @param {HTMLElement} cell - Specifies the day cell under the pointer, or null to search the first row of the timeline.
+     * @param {boolean} isStart - Specifies whether the start edge is dragged; an all-day end edge is the midnight after the hovered day.
      * @returns {Date} Returns the snapped time, or null when no cell is under the pointer.
      */
-    private getExactEdgeTime(cell?: HTMLElement): Date {
+    private getExactEdgeTime(cell?: HTMLElement, isStart?: boolean): Date {
         // resizing() already turns pageX into a client coordinate for Month and TimelineYear; TimelineMonth keeps the page coordinate
         const clientX: number = this.parent.currentView === 'TimelineMonth' ? this.actionObj.pageX - window.pageXOffset : this.actionObj.pageX;
         let target: HTMLElement = cell;
@@ -299,9 +320,16 @@ export class Resize extends ActionBase {
         const unitEnd: Date = isMonthCell ? util.addMonths(dayStart, 1) : util.addDays(dayStart, 1);
         const time: Date = util.offsetToTime(clientX - rect.left, dayStart, unitEnd, rect.width, this.parent.enableRtl);
         const day: Date = util.resetTime(new Date(time.getTime()));
-        const wallMinutes: number = (time.getHours() * 60) + time.getMinutes() + (time.getSeconds() / 60);
-        day.setMinutes(Math.round(wallMinutes / this.actionObj.interval) * this.actionObj.interval);
-        return day;
+        if (this.isExactAllDay) {
+            return isStart ? day : util.addDays(day, 1);
+        }
+        if (!this.isExactAnchorSnap) {
+            const wallMinutes: number = (time.getHours() * 60) + time.getMinutes() + (time.getSeconds() / 60);
+            day.setMinutes(Math.round(wallMinutes / this.actionObj.interval) * this.actionObj.interval);
+            return day;
+        }
+        const edge: Date = this.actionObj.event[isStart ? this.parent.eventFields.startTime : this.parent.eventFields.endTime] as Date;
+        return util.snapToAnchor(time, edge, this.actionObj.interval);
     }
 
     /**
@@ -346,9 +374,9 @@ export class Resize extends ActionBase {
             endTime = util.addDays(resizeTime, 1);
         }
         if (isSameCell && this.isExactIntervalSnap) {
-            const snapped: Date = this.getExactEdgeTime(closest(td, '.' + cls.WORK_CELLS_CLASS) as HTMLElement);
             const isStart: boolean = (!this.parent.enableRtl && this.resizeEdges.left) ||
                 (this.parent.enableRtl && this.resizeEdges.right) || this.resizeEdges.top;
+            const snapped: Date = this.getExactEdgeTime(closest(td, '.' + cls.WORK_CELLS_CLASS) as HTMLElement, isStart);
             if (snapped) {
                 this.applyExactEdge(isStart, snapped);
                 startTime = this.actionObj.start;
@@ -632,7 +660,7 @@ export class Resize extends ActionBase {
             this.actionObj.end = !isNotHourSlot ? this.calculateIntervalTime(resizeEnd) : resizeEnd;
         }
         if (this.isExactIntervalSnap && this.parent.activeView.isTimelineView() && this.parent.currentView !== 'TimelineYear') {
-            const snapped: Date = this.getExactEdgeTime();
+            const snapped: Date = this.getExactEdgeTime(undefined, isLeft);
             if (snapped) {
                 this.applyExactEdge(isLeft, snapped);
                 this.updateTimePosition(snapped);

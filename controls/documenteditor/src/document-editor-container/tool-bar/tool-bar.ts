@@ -1131,14 +1131,18 @@ export class Toolbar implements IToolbarHandler {
             const undoElement: HTMLElement = this.container.element.querySelector('#' + id + UNDO_ID);
             // We can optimize this condition check to single bool validation instead of array collection.
             if (!isNullOrUndefined(undoElement)) {
-                this.toolbar.enableItems(undoElement.parentElement, this.container.documentEditor.editorHistoryModule.canUndo());
+                this.toolbar.enableItems(
+                    undoElement.parentElement, !isNullOrUndefined(this.container.documentEditor.editorHistoryModule)
+                        && this.container.documentEditor.editorHistoryModule.canUndo());
             }
         }
         if (this.toolbarItems.indexOf('Redo') >= 0) {
             const redoElement: HTMLElement = this.container.element.querySelector('#' + id + REDO_ID);
             // We can optimize this condition check to single bool validation instead of array collection.
             if (!isNullOrUndefined(redoElement)) {
-                this.toolbar.enableItems(redoElement.parentElement, this.container.documentEditor.editorHistoryModule.canRedo());
+                this.toolbar.enableItems(
+                    redoElement.parentElement, !isNullOrUndefined(this.container.documentEditor.editorHistoryModule)
+                        && this.container.documentEditor.editorHistoryModule.canRedo());
             }
         }
     }

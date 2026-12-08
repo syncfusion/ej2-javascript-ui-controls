@@ -122,6 +122,9 @@ import {
   parseWorksheetXml,
   serializeWorksheetXml,
 } from '../worksheet/worksheet-xml';
+import {
+  SparklineGroupsImpl, SparklineGroups, SparklineGroup, SparklineGroupsHost,
+} from '../worksheet/sparklines';
 import { isCommentsRelationshipType } from '../core/package/constants';
 import { PersonsStore } from './persons';
 import { RichDataStore } from './rich-data-store';
@@ -492,6 +495,23 @@ export interface Worksheet {
    * ```
    */
   readonly pivotTables: PivotTables;
+  /**
+   * The sparkline groups on this sheet — small charts that fit inside cells
+   * to show data trends. Each group contains one or more sparklines that share
+   * the same styling and display settings (colors, line weight, axis options).
+   * Sparklines support line, column, and win/loss (stacked100) types.
+   *
+   * @throws InvalidWorksheetError when the sheet is not a worksheet
+   * @example
+   * ```ts
+   * const group = sheet.sparklineGroups.add();
+   * group.sparklineType = 'line';
+   * group.showFirstPoint = true;
+   * group.firstPointColor = { rgb: 'FF0000' };
+   * group.sparklines.add('A2:D2', 'E2');
+   * ```
+   */
+  readonly sparklineGroups: SparklineGroups;
   /**
    * The sort recorded for this sheet — a note of which range was sorted
    * and how, kept from a previous sort. The library stores and re-saves
@@ -1358,6 +1378,7 @@ export class WorksheetImpl implements Worksheet {
   private readonly _protection = new SheetProtectionImpl();
   private readonly _protectedRanges = new ProtectedRangesImpl();
   private readonly _threadedComments = new ThreadedCommentsImpl();
+  private readonly _sparklineGroups = new SparklineGroupsImpl();
 
   public constructor(
     collection: SheetCollection,
@@ -1539,6 +1560,11 @@ export class WorksheetImpl implements Worksheet {
         throw new InvalidWorksheetError(
           'Worksheet threaded-comments persons store is not available until bound',
         );
+      },
+    });
+    this._sparklineGroups.bindHost({
+      markDirty: () => {
+        this.markCellsDirty();
       },
     });
   }
@@ -3570,6 +3596,25 @@ export class WorksheetImpl implements Worksheet {
     return this._pivotTables;
   }
 
+  public get sparklineGroups(): SparklineGroups {
+    if (this._kind !== 'worksheet') {
+      throw new InvalidWorksheetError(
+        `Sheet "${this._name}" is not a worksheet and does not support sparklines`,
+      );
+    }
+    // Trigger lazy worksheet loading to ensure sparkline data is populated
+    this.ensureSheetDataLoaded();
+    return this._sparklineGroups;
+  }
+
+  /**
+   * The sparkline groups collection (internal implementation).
+   * @private
+   */
+  public sparklineGroupsImpl(): SparklineGroupsImpl {
+    return this._sparklineGroups;
+  }
+
   /** Host adapter between the public tables collection and the wire plumbing. */
   private createTablesHost(): TablesHost {
     const getCellValue = (row: number, col: number): string | number | undefined => {
@@ -3926,6 +3971,12 @@ export class WorksheetImpl implements Worksheet {
     this._autoFilter.replaceFromParse(model.autoFilter);
     this._protection.replaceFromParse(model.sheetProtection);
     this._protectedRanges.replaceFromParse(model.protectedRanges);
+    // Load sparkline groups from parsed model
+    if (model.sparklineGroups && model.sparklineGroups.entries.length > 0) {
+      for (const group of model.sparklineGroups.entries) {
+        this._sparklineGroups.push(group);
+      }
+    }
     this._rowProperties.replaceFromParse(model.rows);
     this._sortState.replaceFromParse(model.sortState);
     this._pageSetup.replaceFromParse(model.pageSetup);
@@ -4500,6 +4551,8 @@ export class WorksheetImpl implements Worksheet {
       autoFilter: this._autoFilter.toModel(),
       sheetProtection: this._protection.toModel(),
       protectedRanges: this._protectedRanges.toModel(),
+      sparklineGroups: this._sparklineGroups.toModel(),
+      worksheetName: this._name,
       cols: this._columns.toModel(),
       rows: this._rowProperties.toModel(),
       sortState: this._sortState.toModel(),

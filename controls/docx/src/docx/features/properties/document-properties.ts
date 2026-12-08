@@ -289,7 +289,7 @@ export class DocumentProperty {
         return String(this.val);
     }
     /**
-     *  Creates a detached copy of this property.
+     * Creates the duplicate copy of this document property.
      *
      * @returns {DocumentProperty} - Returns the DocumentProperty.
      */
@@ -618,7 +618,7 @@ export class BuiltinDocumentProperties {
         this.setInt(property, value);
     }
     /**
-     *  Creates a detached copy of these properties.
+     * Creates the duplicate copy of this built-in document properties.
      *
      * @returns {BuiltinDocumentProperties} - Returns the BuiltinDocumentProperties.
      */
@@ -764,7 +764,7 @@ export class CustomDocumentProperties {
         this.dirtyFlag = true;
     }
     /**
-     *  Creates a detached copy of the collection.
+     * Creates the duplicate copy of this custom document properties.
      *
      * @returns {CustomDocumentProperties} - Returns the CustomDocumentProperties.
      */

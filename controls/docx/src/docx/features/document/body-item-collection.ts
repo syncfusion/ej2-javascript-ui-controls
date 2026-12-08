@@ -100,6 +100,20 @@ function findBlockIndexForBodyItem(blocks: ReadonlyArray<BlockContent>, item: Bo
  *
  * @public
  */
+const copyOnAddBodies: WeakSet<Body> = new WeakSet<Body>();
+
+/**
+ * Marks `body` as the content store of a detached part: adding one of its items to another body
+ * adds a copy, so the part is left intact.
+ *
+ * @param {Body} body - The part's body.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function markCopyOnAddBody(body: Body): void {
+    copyOnAddBodies.add(body);
+}
+
 export class BodyItemCollection implements Iterable<BodyItem> {
     // Numeric index signature for TypeScript consumers (runtime via defineProperty).
     // Non-optional per R3.1 — `items[index]` must not force `!` in consumer code.
@@ -155,6 +169,12 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      * @throws DetachedObjectError when `item` is already owned.
      */
     insert<T extends BodyItem>(index: number, item: T): T {
+        const partBody: Body | undefined = item.ownerTextBody;
+        if (partBody !== undefined && copyOnAddBodies.has(partBody) && partBody !== this.host) {
+            // The item belongs to a detached part: place a copy and leave the part unchanged.
+            // clone() preserves the concrete class of `item`, so the copy is a T.
+            return this.insert(index, item.clone() as T);
+        }
         if (!isSupportedBodyItem(item)) {
             throw new TypeError('BodyItemCollection accepts only Paragraph, Table, or block content control instances');
         }
@@ -512,6 +532,10 @@ export class BodyItemCollection implements Iterable<BodyItem> {
         const raw: BlockContent[] = this.host.rawBlocks();
         if (findBlockIndexForBodyItem(raw, item) !== -1) {
             throw new DetachedObjectError('Body item is already in this body');
+        }
+        if (item instanceof Paragraph && item.ownerTextBody === undefined) {
+            // Never placed in a body (for example `new Paragraph(document)`): free to adopt.
+            return;
         }
         if (item instanceof Paragraph) {
             try {

@@ -6,7 +6,8 @@ import {
     getRangeIndexes, ConditionalFormatModel, ColorScale, DataBar, IconSet, DefineNameModel, FilterCollectionModel,
     SortCollectionModel, importModelUpdate, getCellAddress, FontFamily, beginAction,
     ExtendedSheet, RichTextModel,
-    ExtendedThreadedCommentModel
+    ExtendedThreadedCommentModel,
+    ExtendedNoteModel
 } from '../common/index';
 import { clearUndoRedoCollection, removeWorkbookProtection, updateToggleItem } from '../../spreadsheet/common/event';
 import { OpenArgs, BeforeOpenEventArgs } from '../../spreadsheet';
@@ -1229,7 +1230,7 @@ export class WorkbookOpenClient {
         if (comments) {
             const commentList: any[] = Array.isArray(comments) ? comments : (comments.entries || []);
             if (commentList.length > 0) {
-                const noteList: any[] = [];
+                const noteList: ExtendedNoteModel[] = [];
                 for (let index: number = 0; index < commentList.length; index++) {
                     const noteItem: any = commentList[index as number];
                     if (noteItem && noteItem.text && !(comments.item && comments.item(index).isThreadedComments)) {
@@ -1240,14 +1241,18 @@ export class WorkbookOpenClient {
                             continue;
                         }
                         const noteText: string = String(noteItem.text).replace(/\r\n/g, '\n');
-                        if (targetCell) {
-                            targetCell.notes = noteText;
-                        }
-                        noteList.push({
+                        const noteModel: ExtendedNoteModel = {
                             text: noteText,
                             isVisible: Boolean(noteItem.isVisible),
                             address: [rowIndex, columnIndex]
-                        });
+                        };
+                        if (noteItem.author) {
+                            noteModel.author = noteItem.author;
+                        }
+                        if (targetCell) {
+                            targetCell.notes = noteModel;
+                        }
+                        noteList.push(noteModel);
                     }
                 }
                 if (noteList.length > 0) {

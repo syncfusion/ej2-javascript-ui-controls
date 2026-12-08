@@ -1,8 +1,7 @@
 import { OfficeMathRunElement, OfficeRun } from '@syncfusion/ej2-office-common';
 import { DetachedObjectError } from '../../core/errors/docx-error';
 import { Paragraph } from './paragraph';
-import { EntityType } from './entity-type';
-import { FeatureInline } from './feature-inline';
+import { OpenXmlElement } from '../../core/xml/index';
 
 /**
  * Owner that validates {@link ParagraphItem} attachment for mutation.
@@ -22,6 +21,44 @@ export interface ParagraphItemOwner {
      * @returns {void}
      */
     assertAttachedItem(target: ParagraphItem): void;
+}
+
+/**
+ * Content revision (insertion or deletion) stored on a paragraph item.
+ *
+ * @private
+ */
+export interface ItemContentRevision {
+    /** `ins` for an insertion, `del` for a deletion. */
+    readonly kind: string;
+    /**
+     * Wraps the serialized runs of the items that carry this revision in the tracked-change element.
+     *
+     * @param {OpenXmlElement[]} children - The serialized children.
+     * @returns {OpenXmlElement} The wrapper element.
+     */
+    wrap(children: OpenXmlElement[]): OpenXmlElement;
+    /**
+     * Creates a revision with the same metadata and no members, for a cloned paragraph.
+     *
+     * @returns {ItemContentRevision} The copy.
+     */
+    cloneRevision(): ItemContentRevision;
+    /**
+     * Registers an item that carries this revision.
+     *
+     * @param {ParagraphItem} item - The item.
+     * @returns {void}
+     */
+    addMember(item: ParagraphItem): void;
+    /**
+     * Replaces a member by the item that took its place (a live chart replacing its preserved drawing run).
+     *
+     * @param {ParagraphItem} previous - The replaced item.
+     * @param {ParagraphItem} next - The replacement.
+     * @returns {void}
+     */
+    replaceMember?(previous: ParagraphItem, next: ParagraphItem): void;
 }
 
 /**
@@ -53,6 +90,89 @@ export abstract class ParagraphItem implements OfficeRun{
      * @private
      */
     private wasRemovedValue: boolean;
+    /**
+     * Insertion and deletion revisions that apply to this item, in document order.
+     *
+     * @private
+     */
+    private revisionInternal: ItemContentRevision[] = [];
+
+    /**
+     * Gets a value indicating whether this item is inserted content in a tracked change.
+     *
+     * ```typescript
+     * let document = WordDocument.open(data);
+     * let paragraph = document.sections[0].body.paragraphs[0];
+     * let item = paragraph.items[0];
+     * if (item.isInsertRevision) {
+     *     // The item was inserted while track changes was on.
+     *     document.revisions[0].accept();
+     * }
+     * document.save('Output.docx');
+     * ```
+     * @public
+     */
+    get isInsertRevision(): boolean {
+        return this.revisionInternal.some((revision: ItemContentRevision) => revision.kind === 'ins');
+    }
+
+    /**
+     * Gets a value indicating whether this item is deleted content in a tracked change.
+     *
+     * ```typescript
+     * let document = WordDocument.open(data);
+     * let paragraph = document.sections[0].body.paragraphs[0];
+     * let item = paragraph.items[0];
+     * if (item.isDeleteRevision) {
+     *     // The item was deleted while track changes was on.
+     *     document.revisions[0].reject();
+     * }
+     * document.save('Output.docx');
+     * ```
+     * @public
+     */
+    get isDeleteRevision(): boolean {
+        return this.revisionInternal.some((revision: ItemContentRevision) => revision.kind === 'del');
+    }
+
+    /**
+     * @param {ItemContentRevision} revision - The revision.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    addRevisionInternal(revision: ItemContentRevision): void {
+        if (this.revisionInternal.indexOf(revision) < 0) {
+            this.revisionInternal.push(revision);
+        }
+    }
+
+    /**
+     * @param {ItemContentRevision} revision - The revision.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    removeRevisionInternal(revision: ItemContentRevision): void {
+        const at: number = this.revisionInternal.indexOf(revision);
+        if (at >= 0) {
+            this.revisionInternal.splice(at, 1);
+        }
+    }
+
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    clearRevisionInternal(): void {
+        this.revisionInternal = [];
+    }
+
+    /**
+     * @returns {ReadonlyArray<ItemContentRevision>} The revisions of this item.
+     * @private
+     */
+    listRevisionsInternal(): ReadonlyArray<ItemContentRevision> {
+        return this.revisionInternal;
+    }
 
     /**
      * @private
@@ -136,6 +256,17 @@ export abstract class ParagraphItem implements OfficeRun{
     attach(owner: ParagraphItemOwner): void {
         this.ownerValue = owner;
         this.wasRemovedValue = false;
+        this.onAttachedToOwner();
+    }
+
+    /**
+     * Hook for subclasses that register with a document-owned index when attached.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onAttachedToOwner(): void {
+        // default no-op
     }
 
     /**
@@ -163,6 +294,15 @@ export abstract class ParagraphItem implements OfficeRun{
     protected onDetached(): void {
         // default no-op
     }
+
+    /**
+     * Creates a detached deep copy of this item. The copy has no owner and shares
+     * no mutable state with the source.
+     *
+     * @returns {ParagraphItem} The detached copy.
+     * @public
+     */
+    abstract clone(): ParagraphItem;
 
     /**
      * Ensure this item is still attached and the owner accepts mutation.
@@ -195,18 +335,4 @@ export abstract class ParagraphItem implements OfficeRun{
         }
         throw new DetachedObjectError('This paragraph item is no longer attached');
     }
-}
-
-/**
- * True when a feature inline is itself a modeled {@link ParagraphItem} that is
- * stored directly in a paragraph (no {@link FeatureInlineParagraphItem} wrapper).
- * Currently only inline content controls qualify.
- *
- * @param {unknown} value - The candidate feature inline.
- * @returns {boolean} `true` when `value` is stored directly as a paragraph item.
- * @private
- */
-export function isDirectInlineFeatureItem(value: unknown): value is ParagraphItem & FeatureInline {
-    return value instanceof ParagraphItem
-        && (value as unknown as { entityType?: unknown }).entityType === EntityType.InlineContentControl;
 }

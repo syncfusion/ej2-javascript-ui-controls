@@ -395,3 +395,16 @@ export function observeElementSize(element: HTMLElement, callback: () => void): 
     observer.observe(element);
     return observer;
 }
+
+/**
+ * Gets the localized text for the given key.
+ *
+ * @param {Ribbon} parent - The ribbon component instance.
+ * @param {string} text - The localization key.
+ * @returns {string} - The localized text.
+ * @hidden
+ */
+export function getLocaleText(parent: Ribbon, text: string): string {
+    const locale: string = parent.l10n.getConstant(text);
+    return (locale === '') ? text : locale;
+}

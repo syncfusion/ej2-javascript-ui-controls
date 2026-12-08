@@ -194,10 +194,22 @@ export class FieldMark extends ParagraphItem implements WireRunMember {
     }
 
     /**
-     * Create an independent copy of this field mark.
-     * All properties and extras are cloned; the wire group is independent.
+     * Creates the duplicate copy of this field mark.
      *
      * @returns {FieldMark} Cloned field mark.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * paragraph.appendField('Page', FieldType.Page);
+     * for (let i = paragraph.items.count - 1; i >= 0; i--) {
+     *     let item = paragraph.items[i];
+     *     if (item instanceof FieldMark) {
+     *         paragraph.items.add(item.clone());
+     *     }
+     * }
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): FieldMark {
@@ -205,7 +217,9 @@ export class FieldMark extends ParagraphItem implements WireRunMember {
         for (const element of this.extrasValue) {
             clonedExtras.push(element);
         }
-        return new FieldMark(this.typeValue, this.fldLockValue, this.dirtyValue, clonedExtras, new WireRunGroup());
+        const group: WireRunGroup = new WireRunGroup(this.wireGroupValue.extraAttributes);
+        group.hydrateCharacterFormat(this.wireGroupValue.snapshotCharacterFormat());
+        return new FieldMark(this.typeValue, this.fldLockValue, this.dirtyValue, clonedExtras, group);
     }
 }
 
@@ -671,11 +685,20 @@ export class Field extends TextRange {
     }
 
     /**
-     * Create an independent copy of this field.
-     * All properties and extras are cloned; the wire group is independent.
-     * The field begin marker is cloned with initial instruction text preserved.
+     * Creates the duplicate copy of this field.
      *
      * @returns {Field} Cloned field.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.create();
+     * let section: Section = document.sections[0];
+     * let paragraph: Paragraph = section.body.paragraphs[0];
+     * paragraph = section.body.appendParagraph();
+     * let ifField: Field = paragraph.appendField('If', FieldType.If);
+     * ifField.fieldCode = 'IF "100" = "100" "correct" "not correct"';
+     * let clonedField: Field = ifField.clone();
+     * document.save('IfField.docx');
+     * ```
      * @public
      */
     clone(): Field {
@@ -683,7 +706,9 @@ export class Field extends TextRange {
         for (const element of this.extrasValue) {
             clonedExtras.push(element);
         }
-        return new Field(this.typeValue, this.fldLockValue, this.dirtyValue, clonedExtras, new WireRunGroup(), this.initialInstrText);
+        const group: WireRunGroup = new WireRunGroup(this.wireGroup.extraAttributes);
+        group.hydrateCharacterFormat(this.wireGroup.snapshotCharacterFormat());
+        return new Field(this.typeValue, this.fldLockValue, this.dirtyValue, clonedExtras, group, this.initialInstrText);
     }
 
     // Private helpers
@@ -760,6 +785,17 @@ export class Field extends TextRange {
      * a SEQ field, a temporary sequence context is created.
      *
      * @returns {void} Nothing is returned.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.create();
+     * let section: Section = document.sections[0];
+     * let paragraph: Paragraph = section.body.paragraphs[0];
+     * paragraph = section.body.appendParagraph();
+     * let ifField: Field = paragraph.appendField('If', FieldType.If);
+     * ifField.fieldCode = 'IF "100" = "100" "correct" "not correct"';
+     * ifField.update();
+     * document.save('IfField.docx');
+     * ```
      * @public
      */
     public update(): void {
@@ -2046,7 +2082,6 @@ function quoteFieldOperand(value: string): string {
     if (value.length === 0) {
         return '""';
     }
-    // eslint-disable-next-line security/detect-unsafe-regex -- safe regex for field operand validation
     if (/[\s"]/.test(value)) {
         return '"' + value.replace(/"/g, '') + '"';
     }
@@ -3427,9 +3462,18 @@ export class CheckBoxFormField extends FormField {
     }
 
     /**
-     * Creates a copy of the check box form field.
+     * Creates the duplicate copy of this check box form field.
      *
      * @returns {CheckBoxFormField} The result of the operation.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let checkBox: CheckBoxFormField = paragraph.appendCheckBoxFormField('Check1', true);
+     * let clonedCheckBoxFormField: CheckBoxFormField = checkBox.clone();
+     * paragraph.items.add(clonedCheckBoxFormField);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     public clone(): CheckBoxFormField {
@@ -3700,9 +3744,18 @@ export class DropDownFormField extends FormField {
     }
 
     /**
-     * Creates a copy of the drop-down form field.
+     * Creates the duplicate copy of this drop-down form field.
      *
      * @returns {DropDownFormField} - Returns the copy of the drop-down form field.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let dropDown: DropDownFormField = paragraph.appendDropDownFormField('Drop1');
+     * let clonedDropDownFormField: DropDownFormField = dropDown.clone();
+     * paragraph.items.add(clonedDropDownFormField);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     public clone(): DropDownFormField {
@@ -3923,9 +3976,18 @@ export class TextFormField extends FormField {
     }
 
     /**
-     * Creates a copy of the text form field.
+     * Creates the duplicate copy of this text form field.
      *
      * @returns {FormField} - Returns the copy of the text form field.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let formField: FormField = paragraph.appendCheckBoxFormField('Check1');
+     * let clonedFormField: FormField = formField.clone();
+     * paragraph.items.add(clonedFormField);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     public clone(): FormField {

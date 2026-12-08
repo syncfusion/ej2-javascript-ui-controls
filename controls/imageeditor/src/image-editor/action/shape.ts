@@ -3546,6 +3546,10 @@ export class Shape {
                 points.push({ x: points[points.length - 1]['x'] + (diffX / 2), y: points[points.length - 1]['y'] + (diffY / 2) });
             }
         }
+        if (points.length === 0) {
+            // Start and end share a pixel, so keep the edge start to avoid an empty collection.
+            points.push({x: x1, y: y1});
+        }
         return points;
     }
 
@@ -3579,7 +3583,6 @@ export class Shape {
             y: sinAngle * (startX - center.x) + cosAngle * (endY - center.y) + center.y };
         const p4: Point = { x: cosAngle * (endX - center.x) - sinAngle * (endY - center.y) + center.x,
             y: sinAngle * (endX - center.x) + cosAngle * (endY - center.y) + center.y };
-        obj.horTopLinePointColl = this.getLinePoints(p1.x, p1.y, p2.x, p2.y);
         obj.horTopLinePointColl = this.getLinePoints(p1.x, p1.y, p2.x, p2.y);
         obj.horBottomLinePointColl = this.getLinePoints(p3.x, p3.y, p4.x, p4.y);
         obj.verLeftLinePointColl = this.getLinePoints(p1.x, p1.y, p3.x, p3.y);

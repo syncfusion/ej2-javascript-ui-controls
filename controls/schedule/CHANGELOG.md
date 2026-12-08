@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### schedule
+
+#### Bug fixes
+
+- Fixed an issue where row height increased unnecessarily for non-overlapping events in Timeline views.
+
+## 35.2.15 (2026-12-01)
+
+### schedule
+
+#### Features
+
+- `#FB22928`, `#FB23970`, `#FB25395`, `#FB31381` - Added support for positioning events based on their exact start and end times using the `Exact` placement mode, or for occupying the time slots they overlap using the `Slot` placement mode. Use the `placement` or `eventPlacement` property to configure the placement mode.
+
+- `#FB5635` - Added support for summary rows and summary columns to display custom summary values across time periods and resource rows. Configure summaries using the `summaryRow` and `summaryColumn` properties.
+
+- Added support for displaying group summaries in parent resource rows within Timeline views. Use the `groupSummary` property to configure resource levels through the `resources` option.
+
+- Added support for customizing the spacing around and between events using the `eventSpacing` property. Configure the space between events with `gap`, reserve space before the first event with `leadingSpace`, and reserve space after the last event with `trailingSpace`.
+
+- `#FB59474` - Added support for keeping resource rows fixed while scrolling in Timeline views. Configure fixed rows using the `fixedRows` property and identify fixed resources through the resource `fixedField` mapping.
+
+- Added support for Timeline zooming, enabling users to switch between configured zoom levels using Ctrl + mouse wheel or pinch gestures. Define zoom presets through the `zoomLevels` property.
+
+#### Bug fixes
+
+- `#I891722` - Fixed an accessibility issue where the Scheduler date range button did not update the aria-expanded attribute based on the open and close state of the date selection popup.
+
 ## 35.1.46 (2026-11-11)
 
 ### Schedule

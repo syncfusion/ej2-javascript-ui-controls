@@ -116,8 +116,11 @@ export abstract class Base<ElementType extends HTMLElement> {
             const oldChanges: Object = this.oldProperties;
             this.clearChanges();
             this.isProtectedOnChange = true;
-            this.onPropertyChanged(newChanges, oldChanges);
-            this.isProtectedOnChange = prevDetection;
+            try {
+                this.onPropertyChanged(newChanges, oldChanges);
+            } finally {
+                this.isProtectedOnChange = prevDetection;
+            }
         }
     }
 

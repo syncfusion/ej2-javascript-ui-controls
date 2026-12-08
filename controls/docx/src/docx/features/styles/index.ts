@@ -768,6 +768,58 @@ export function styleCollectionFor(document: WordDocument): StyleCollection {
 }
 
 /**
+ * Visit each loaded style definition. Used by revisions to report `w:pPrChange` /
+ * `w:rPrChange` inside `w:style`.
+ *
+ * @param {WordDocument} document - The document.
+ * @param {Function} visit - The visit.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function visitStyleDefinitions(
+    document: WordDocument,
+    visit: (style: DocxStyle, commit: () => void) => void
+): void {
+    registerStylesFeature();
+    const part: FeaturePartState | undefined = document.featurePart(STYLES);
+    if (part === undefined || !(part instanceof StylesPart)) {
+        return;
+    }
+    const stylesPart: StylesPart = part;
+    // A change made to a shell or projected copy must reach the saved package part.
+    const noCommit: () => void = (): void => {
+        stylesPart.markStylesDirty();
+    };
+    const shells: ReadonlyArray<DocxStyle> = (stylesPart as unknown as { shellList: ReadonlyArray<DocxStyle> }).shellList;
+    for (const style of shells) {
+        visit(style, noCommit);
+    }
+    const projected: Map<string, DocxStyle> | undefined = (stylesPart as unknown as {
+        projectedById?: Map<string, DocxStyle>;
+    }).projectedById;
+    if (projected !== undefined) {
+        projected.forEach((style: DocxStyle) => {
+            visit(style, noCommit);
+        });
+    }
+    // Once the live collection owns the styles, the package part is written from the live
+    // styles, so a change made to a projected copy has to be written back to its live style.
+    const collection: StyleCollection | undefined = (stylesPart as unknown as { collection?: StyleCollection }).collection;
+    if (collection === undefined) {
+        return;
+    }
+    for (const live of collection.stylesInOrder().slice()) {
+        const shell: DocxStyle | undefined = collection.projectDocxStyle(live.styleId);
+        if (shell === undefined) {
+            continue;
+        }
+        visit(shell, (): void => {
+            live.replaceShell(shell);
+        });
+    }
+}
+
+/**
  * Raw styles package part (no bind). Used by styleCollectionFor to avoid recursion.
  *
  * @param {WordDocument} document - The document.

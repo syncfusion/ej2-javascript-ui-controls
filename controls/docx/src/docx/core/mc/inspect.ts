@@ -19,7 +19,9 @@ function bindRequires(choice: OpenXmlElement, scope: ReadonlyMap<string, string>
     }
 }
 /**
- * * `Lax`
+ * Specifies the markup conformance level.
+ *
+ * @private
  */
 export enum MarkupConformance {
     /** Specifies the lax conformance. */

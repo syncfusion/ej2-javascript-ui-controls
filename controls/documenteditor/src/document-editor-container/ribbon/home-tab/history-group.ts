@@ -84,14 +84,14 @@ export class HistoryGroup extends RibbonGroupBase implements IRibbonGroup {
         const id: string = this.ribbonId;
 
         // For undo button
-        if (this.container.documentEditor.editorHistory.canUndo()) {
+        if (this.container.documentEditor.editorHistoryModule && this.container.documentEditor.editorHistoryModule.canUndo()) {
             ribbon.enableItem(id + UNDO_ID);
         } else {
             ribbon.disableItem(id + UNDO_ID);
         }
 
         // For redo button
-        if (this.container.documentEditor.editorHistory.canRedo()) {
+        if (this.container.documentEditor.editorHistoryModule && this.container.documentEditor.editorHistoryModule.canRedo()) {
             ribbon.enableItem(id + REDO_ID);
         } else {
             ribbon.disableItem(id + REDO_ID);

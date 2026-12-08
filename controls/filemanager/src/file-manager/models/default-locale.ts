@@ -101,5 +101,13 @@ export const defaultLocale: Object = {
     'FolderUpload-Access-Message': '{0} is not accessible. you need permission to perform the {1} action.',
     'FileUpload-Access-Message': '{0} is not accessible. you need permission to perform the {1} action.',
     'Network-Error': 'NetworkError: Failed to send on XMLHTTPRequest: Failed to load',
-    'Server-Error': 'ServerError: Invalid response from'
+    'Server-Error': 'ServerError: Invalid response from',
+    'Header-WebMcp-Confirmation': 'AI Action Request',
+    'Content-WebMcp-Confirmation': 'Are you sure you want to: {0}?',
+    'Content-WebMcp-Confirmation-CreateFolder': 'Create folder "{0}"',
+    'Content-WebMcp-Confirmation-RenameItem': 'Rename item to "{0}"',
+    'Content-WebMcp-Confirmation-DeleteItems': 'Delete {0} item(s)',
+    'Content-WebMcp-Confirmation-OpenUploadDialog': 'Open upload dialog',
+    'Content-WebMcp-Confirmation-DownloadItems': 'Download {0} item(s)',
+    'Content-WebMcp-Confirmation-Generic': 'Perform {0} action'
 };

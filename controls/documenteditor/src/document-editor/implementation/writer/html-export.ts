@@ -151,7 +151,7 @@ export class HtmlExport {
             }
         }
         if (this.listInfoDetails.length === 0) {
-            html += this.getHtmlList(listLevel, currentLevelNumber);
+            html += this.getHtmlList(listLevel, currentLevelNumber, listId);
             this.listInfoDetails.push({
                 listId: listId,
                 listLevelNumber: currentLevelNumber,
@@ -160,7 +160,7 @@ export class HtmlExport {
             });
         } else {
             if (currentLevelNumber > this.listInfoDetails[this.listInfoDetails.length - 1].listLevelNumber) {
-                html += this.getHtmlList(listLevel, currentLevelNumber);
+                html += this.getHtmlList(listLevel, currentLevelNumber, listId);
                 this.listInfoDetails.push({
                     listId: listId,
                     listLevelNumber: currentLevelNumber,
@@ -323,7 +323,7 @@ export class HtmlExport {
                     html += '1';
                 break;
             }
-            if (listLevel[listLevelPatternProperty[this.keywordIndex]] === 'Arabic' && this.listValues && this.listValues.length > 0 && listId && this.listValues.get(listId)) {
+            if (listLevel[listLevelPatternProperty[this.keywordIndex]] === 'Arabic' && this.listValues && this.listValues.length > 0 && !isNullOrUndefined(listId) && this.listValues.get(listId)) {
                 html += '" start="' + this.listValues.get(listId).toString() + '">';
             } else {
                 html += '" start="' + listLevel[startAtProperty[this.keywordIndex]].toString() + '">';
@@ -1197,13 +1197,16 @@ export class HtmlExport {
         }
         return color;
     }
-    private getTextAlignment(textAlignment: number): string {
+    private getTextAlignment(textAlignment: number | string): string {
         switch (textAlignment) {
             case 1:
+            case 'Center':
                 return 'Center';
             case 2:
+            case 'Right':
                 return 'Right';
             case 3:
+            case 'Justify':
                 return 'Justify';
             default:
                 return 'Left';

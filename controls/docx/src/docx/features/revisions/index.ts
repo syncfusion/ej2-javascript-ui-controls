@@ -1,20 +1,62 @@
 import { DetachedObjectError } from '../../core/errors/docx-error';
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
+import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
 import { WordDocument } from '../document/document';
+import { tryParseBookmarkEnd, tryParseBookmarkStart } from '../bookmarks/index';
 import { FeatureBlock } from '../document/feature-block';
 import { FeatureInline } from '../document/feature-inline';
+import { ItemContentRevision } from '../document/paragraph-item';
 import { Paragraph } from '../document/paragraph';
 import {
-    FeatureInlineParagraphItem,
+    OpaqueParagraphItem,
     ParagraphItem,
     TextRange,
+    parseTextRangeGroup,
     serializeTextRange
 } from '../document/text-range';
-import { elementChildren, isWml, wmlAttr, wmlElement } from '../document/wml';
-import { featureId, registerFeature, registerFeatureBlockHandler, registerFeatureInlineHandler, visitParagraphsInDocumentOrder } from '../../core/registry/index';
+import { elementChildren, isWml, wmlAttr, wmlElement, wValAttribute } from '../document/wml';
+import { featureId, registerFeature, registerFeatureBlockHandler, registerFeatureInlineHandler, visitBlocksInDocumentOrder, visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { BodyBlockParseContext } from '../../core/registry/block-handlers';
-import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
+import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
+import { CharacterFormat } from '../document/character-format';
+import { ParagraphFormat } from '../document/paragraph-format';
+import { ParagraphAlignment } from '../document/alignment';
+import { BlockContent } from '../document/paragraph';
+import { Body } from '../document/body';
+import '../document/augmentations';
+import './collection';
+export { Revision, RevisionCollection, revisionCollectionFor } from './collection';
+
+/**
+ * Specifies the category of a revision.
+ *
+ * ```typescript
+ * let document = WordDocument.open(data);
+ * for (let revision of document.revisions) {
+ *     if (revision.RevisionType === RevisionType.Insertions) {
+ *         revision.accept();
+ *     }
+ * }
+ * document.save('Output.docx');
+ * ```
+ *
+ * @public
+ */
+export enum RevisionType {
+    /** Represents content that was inserted while track changes was enabled. */
+    Insertions = 'insertion',
+    /** Represents content that was deleted while track changes was enabled. */
+    Deletions = 'deletion',
+    /** Represents a change to character or paragraph formatting that does not change the paragraph style. */
+    Formatting = 'formatting',
+    /** Represents a change to the style applied to a paragraph, or to a style definition used by the content. */
+    StyleDefinitionChange = 'styleDefinitionChange',
+    /** Represents the original location of content that was moved while track changes was enabled. */
+    MoveFrom = 'moveFrom',
+    /** Represents the new location of content that was moved while track changes was enabled. */
+    MoveTo = 'moveTo'
+}
 const REVISIONS: FeatureId = featureId('revisions');
 /** Track-change wrapper local names modeled by this module.
  *
@@ -24,13 +66,13 @@ export type TrackChangeKind = 'ins' | 'del' | 'moveFrom' | 'moveTo';
 /**
  * Product-facing revision type for a modeled track-change wrapper.
  *
- * Maps ECMA-376 run/block track-change locals (`w:ins` / `w:del` / move wrappers).
- * Property-level format revisions (`w:rPrChange`, `w:pPrChange`, …) are not modeled —
- * they remain opaque; do not invent a `formatChange` product type without schema wiring.
+ * Maps the run/block track-change locals (`w:ins` / `w:del` / move wrappers).
+ * Property-level format revisions (`w:rPrChange`, `w:pPrChange`) are reported through
+ * {@link Revision} as {@link RevisionType.Formatting} or {@link RevisionType.StyleDefinitionChange}.
  *
  * @private
  */
-export type RevisionType = 'insertion' | 'deletion' | 'moveFrom' | 'moveTo';
+export type LegacyRevisionKind = 'insertion' | 'deletion' | 'moveFrom' | 'moveTo';
 // TS 3.3: plain string-array literals widen to string[] even with a ReadonlyArray annotation.
 const TRACK_CHANGE_LOCAL_NAMES: ReadonlyArray<TrackChangeKind> = [
     'ins',
@@ -47,6 +89,11 @@ type TrackChangeInlineItem = {
     readonly type: 'textRange';
     readonly run: TextRange;
 } | {
+    /** A run holding more than text (a picture, field character, ...): written back as parsed and kept whole when the change is accepted or rejected. */
+    readonly type: 'wireRun';
+    readonly xml: OpenXmlElement;
+    readonly content: ParagraphItem[];
+} | {
     readonly type: 'opaque';
     readonly xml: OpenXmlElement;
 };
@@ -61,6 +108,10 @@ function parseDecimalId(raw: string | undefined): number | undefined {
     return Number.parseInt(raw, 10);
 }
 class TrackChangeRunOwner {
+    /** True when the source runs stored their text as `w:delText`, so it is written back that way. */
+    usesDelText: boolean = false;
+    /** True when the source runs stored field instructions as `w:delInstrText`. */
+    usesDelInstrText: boolean = false;
     private runs: TextRange[] = [];
     assertAttachedItem(target: ParagraphItem): void {
         if (!(target instanceof TextRange) || this.runs.indexOf(target) < 0) {
@@ -88,12 +139,47 @@ class TrackChangeRunOwner {
         }
     }
 }
+function renameRunText(run: OpenXmlElement, from: string, to: string): OpenXmlElement {
+    let changed: boolean = false;
+    const children: OpenXmlChild[] = run.children.map((child: OpenXmlChild): OpenXmlChild => {
+        if (child.kind === 'element' && child.localName === from && isWml(child, from)) {
+            changed = true;
+            return { ...child, localName: to };
+        }
+        return child;
+    });
+    return changed ? { ...run, children } : run;
+}
+/**
+ * Deleted text and deleted field instructions become live text and instructions when the deletion is rejected.
+ *
+ * @param {OpenXmlElement} run - The run.
+ * @returns {OpenXmlElement} The result.
+ */
+function renameDeletedContent(run: OpenXmlElement): OpenXmlElement {
+    return renameRunText(renameRunText(run, 'delText', 't'), 'delInstrText', 'instrText');
+}
+function markDelText(run: OpenXmlElement, runOwner: TrackChangeRunOwner): OpenXmlElement {
+    runOwner.usesDelText = true;
+    return renameRunText(run, 'delText', 't');
+}
 function parseTrackChangeChildren(element: OpenXmlElement, runOwner: TrackChangeRunOwner): TrackChangeInlineItem[] {
     const items: TrackChangeInlineItem[] = [];
     const parsedRuns: TextRange[] = [];
     for (const child of elementChildren(element)) {
         if (isWml(child, 'r')) {
-            const run: TextRange = TextRange.fromXml(child, runOwner);
+            if (isWml(element, 'del') && renameRunText(child, 'delInstrText', 'instrText') !== child) {
+                runOwner.usesDelInstrText = true;
+            }
+            const source: OpenXmlElement = isWml(element, 'del') && renameRunText(child, 'delText', 't') !== child
+                ? markDelText(child, runOwner)
+                : child;
+            const content: ParagraphItem[] = parseTextRangeGroup(isWml(element, 'del') ? renameDeletedContent(source) : source, undefined);
+            if (content.some((item: ParagraphItem) => !(item instanceof TextRange))) {
+                items.push({ type: 'wireRun', xml: child, content });
+                continue;
+            }
+            const run: TextRange = TextRange.fromXml(source, runOwner);
             parsedRuns.push(run);
             items.push({ type: 'textRange', run });
             continue;
@@ -118,7 +204,7 @@ function trackChangeAttributes(changeId: number, author: string, date: string | 
  *
  * @private
  */
-export class RunTrackChange implements FeatureInline, FeatureBlock {
+export class RunTrackChange extends ParagraphItem implements FeatureInline, FeatureBlock {
     readonly kind: TrackChangeKind;
     readonly changeId: number;
     readonly author: string;
@@ -126,6 +212,11 @@ export class RunTrackChange implements FeatureInline, FeatureBlock {
     private readonly runOwner: TrackChangeRunOwner;
     private readonly items: TrackChangeInlineItem[];
     private readonly preservedXml: OpenXmlElement | undefined;
+    /** Element this change was parsed from; its attributes are written back when the change is expanded onto paragraph items. */
+    private sourceXml: OpenXmlElement | undefined;
+    private expanded: boolean = false;
+    private memberItems: ParagraphItem[] = [];
+    private markerItems: ParagraphItem[] = [];
     /**
      * @param {TrackChangeKind} kind - The kind.
      * @param {number} changeId - The change id.
@@ -134,6 +225,7 @@ export class RunTrackChange implements FeatureInline, FeatureBlock {
      * @param {TrackChangeRunOwner} runOwner - The run owner.
      * @param {TrackChangeInlineItem[]} items - The items.
      * @param {OpenXmlElement | undefined} preservedXml - The preserved xml.
+     * @param {OpenXmlElement | undefined} sourceXml - The element the change was parsed from.
      * @private
      */
     constructor(
@@ -143,8 +235,10 @@ export class RunTrackChange implements FeatureInline, FeatureBlock {
         date: string | undefined,
         runOwner: TrackChangeRunOwner,
         items: TrackChangeInlineItem[],
-        preservedXml: OpenXmlElement | undefined
+        preservedXml: OpenXmlElement | undefined,
+        sourceXml?: OpenXmlElement
     ) {
+        super();
         this.kind = kind;
         this.changeId = changeId;
         this.author = author;
@@ -155,7 +249,166 @@ export class RunTrackChange implements FeatureInline, FeatureBlock {
     }
     /** Nested runs inside the track-change wrapper. */
     get runs(): ReadonlyArray<TextRange> {
+        if (this.expanded) {
+            return this.memberItems.filter((item: ParagraphItem): item is TextRange => item instanceof TextRange);
+        }
         return this.runOwner.listRuns();
+    }
+    /**
+     * True once the change was spread over paragraph items (it is then stored on each item, not as a paragraph item).
+     *
+     * @private
+     */
+    get isExpanded(): boolean {
+        return this.expanded;
+    }
+    /**
+     * Items that carry this change, in document order.
+     *
+     * @returns {ReadonlyArray<ParagraphItem>} The items.
+     * @private
+     */
+    members(): ReadonlyArray<ParagraphItem> {
+        return this.memberItems;
+    }
+    /**
+     * Whether the item is a bookmark or other marker that outlives the content of the change.
+     *
+     * @param {ParagraphItem} item - The item.
+     * @returns {boolean} True for markers.
+     * @private
+     */
+    isMarker(item: ParagraphItem): boolean {
+        return this.markerItems.indexOf(item) >= 0;
+    }
+    /**
+     * Spreads the content of the wrapper over paragraph items. Every returned item holds this change in its
+     * revision collection, so the wrapper itself never appears in the paragraph.
+     *
+     * @returns {ParagraphItem[]} The items, in document order.
+     * @private
+     */
+    expandToItems(): ParagraphItem[] {
+        this.runOwner.detachRuns();
+        const out: ParagraphItem[] = [];
+        for (const item of this.items) {
+            if (item.type === 'textRange') {
+                out.push(item.run);
+            }
+            else if (item.type === 'wireRun') {
+                for (const part of item.content) {
+                    out.push(part);
+                }
+            }
+            else {
+                const marker: ParagraphItem = this.markerFor(item.xml);
+                this.markerItems.push(marker);
+                out.push(marker);
+            }
+        }
+        this.expanded = true;
+        this.memberItems = out;
+        for (const item of out) {
+            item.addRevisionInternal(this);
+        }
+        return out;
+    }
+    /**
+     * @param {ParagraphItem} item - The item.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    addMember(item: ParagraphItem): void {
+        if (this.memberItems.indexOf(item) < 0) {
+            this.memberItems.push(item);
+        }
+    }
+    /**
+     * Replaces a member item by the item that took its place (for example a live chart that
+     * replaces the preserved drawing run).
+     *
+     * @param {ParagraphItem} previous - The replaced item.
+     * @param {ParagraphItem} next - The replacement.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceMember(previous: ParagraphItem, next: ParagraphItem): void {
+        const at: number = this.memberItems.indexOf(previous);
+        if (at >= 0) {
+            this.memberItems[at as number] = next;
+        }
+    }
+    /**
+     * @returns {ItemContentRevision} A change with the same metadata and no members.
+     * @private
+     */
+    cloneRevision(): ItemContentRevision {
+        const copy: RunTrackChange = new RunTrackChange(
+            this.kind, this.changeId, this.author, this.date, new TrackChangeRunOwner(), [], undefined, this.sourceXml
+        );
+        copy.runOwner.usesDelText = this.runOwner.usesDelText;
+        copy.runOwner.usesDelInstrText = this.runOwner.usesDelInstrText;
+        copy.expanded = true;
+        return copy;
+    }
+    /**
+     * Wraps serialized runs in this change's element, keeping the source attributes (id, author, date, UTC date).
+     *
+     * @param {OpenXmlElement[]} children - The serialized children.
+     * @returns {OpenXmlElement} The wrapper element.
+     * @private
+     */
+    wrap(children: OpenXmlElement[]): OpenXmlElement {
+        let mapped: OpenXmlElement[] = children;
+        if (this.kind === 'del') {
+            mapped = children.map((child: OpenXmlElement): OpenXmlElement => {
+                if (!isWml(child, 'r')) {
+                    return child;
+                }
+                const text: OpenXmlElement = this.runOwner.usesDelText ? renameRunText(child, 't', 'delText') : child;
+                return this.runOwner.usesDelInstrText ? renameRunText(text, 'instrText', 'delInstrText') : text;
+            });
+        }
+        const attributes: OpenXmlAttribute[] = this.sourceXml !== undefined
+            ? this.sourceXml.attributes.slice()
+            : trackChangeAttributes(this.changeId, this.author, this.date);
+        const element: OpenXmlElement = wmlElement(this.kind, { attributes, children: mapped });
+        return this.sourceXml !== undefined ? { ...element, namespaceDeclarations: this.sourceXml.namespaceDeclarations } : element;
+    }
+    private markerFor(xml: OpenXmlElement): ParagraphItem {
+        const bookmarkEnd: ParagraphItem | undefined = tryParseBookmarkEnd(xml);
+        const bookmarkStart: ParagraphItem | undefined = bookmarkEnd === undefined ? tryParseBookmarkStart(xml) : undefined;
+        const fallback: ParagraphItem = bookmarkStart !== undefined ? bookmarkStart : new OpaqueParagraphItem(xml);
+        return bookmarkEnd !== undefined ? bookmarkEnd : fallback;
+    }
+    /**
+     * Everything inside the wrapper in document order, as paragraph items: modeled runs plus the
+     * content of runs that hold more than text (pictures and similar).
+     *
+     * @param {boolean} markersOnly - Only the markers between runs (bookmark ends and the like), which outlive the content.
+     * @returns {ParagraphItem[]} The items.
+     * @private
+     */
+    contentItems(markersOnly: boolean = false): ParagraphItem[] {
+        const found: ParagraphItem[] = [];
+        for (const item of this.items) {
+            if (markersOnly && item.type !== 'opaque') {
+                continue;
+            }
+            if (item.type === 'textRange') {
+                found.push(item.run);
+            }
+            else if (item.type === 'wireRun') {
+                for (const part of item.content) {
+                    found.push(part);
+                }
+            }
+            else {
+                // Markers between runs (bookmark ends, range markers) stay in the paragraph.
+                found.push(this.markerFor(item.xml));
+            }
+        }
+        return found;
     }
     /**
      * Product revision type derived from {@link kind}
@@ -177,6 +430,22 @@ export class RunTrackChange implements FeatureInline, FeatureBlock {
     releaseContent(): void {
         this.runOwner.detachRuns();
     }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onDetached(): void {
+        this.releaseContent();
+    }
+    /**
+     * Creates a detached copy by re-parsing the serialized element.
+     *
+     * @returns {RunTrackChange} The copy.
+     * @private
+     */
+    clone(): RunTrackChange {
+        return parseRunTrackChange(this.toOpenXml(), this.kind);
+    }
     toOpenXml(): OpenXmlElement {
         if (this.preservedXml !== undefined) {
             return this.preservedXml;
@@ -184,7 +453,8 @@ export class RunTrackChange implements FeatureInline, FeatureBlock {
         const children: OpenXmlElement[] = [];
         for (const item of this.items) {
             if (item.type === 'textRange') {
-                children.push(serializeTextRange(item.run));
+                const run: OpenXmlElement = serializeTextRange(item.run);
+                children.push(this.kind === 'del' && this.runOwner.usesDelText ? renameRunText(run, 't', 'delText') : run);
             }
             else {
                 children.push(item.xml);
@@ -256,14 +526,40 @@ export class RevisionRange {
 export function revisionTypeForKind(kind: TrackChangeKind): RevisionType {
     switch (kind) {
     case 'ins':
-        return 'insertion';
+        return RevisionType.Insertions;
     case 'del':
-        return 'deletion';
+        return RevisionType.Deletions;
     case 'moveFrom':
-        return 'moveFrom';
+        return RevisionType.MoveFrom;
     case 'moveTo':
-        return 'moveTo';
+        return RevisionType.MoveTo;
     }
+}
+
+/**
+ * @private
+ * Documents that have touched {@link revisionCollectionFor}. Used to locate a
+ * track-change wrapper without iterating a WeakMap (ES5 lib has no WeakMap.forEach).
+ */
+const revisionHosts: WordDocument[] = [];
+
+/**
+ * @param {WordDocument} document - The document.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function rememberRevisionHost(document: WordDocument): void {
+    if (revisionHosts.indexOf(document) < 0) {
+        revisionHosts.push(document);
+    }
+}
+
+/**
+ * @returns {ReadonlyArray<WordDocument>} Documents with a revision collection.
+ * @private
+ */
+export function revisionHostDocuments(): ReadonlyArray<WordDocument> {
+    return revisionHosts;
 }
 /**
  * Concatenated text of nested runs in a track-change wrapper.
@@ -290,25 +586,26 @@ export function revisionRangeFor(change: RunTrackChange): RevisionRange {
     return new RevisionRange(change);
 }
 /**
- * Move range start marker (`w:moveFromRangeStart` or `w:moveToRangeStart`).
+ * Represents the start of a range of content that was moved while track changes was enabled.
  *
  * @public
  */
-export class MoveRangeStart implements FeatureInline {
+export class MoveRangeStart extends ParagraphItem implements FeatureInline {
     readonly moveKind: MoveRangeKind;
     readonly markerId: number;
-    readonly name: string;
-    readonly author: string;
-    readonly date: string;
+    readonly name: string | undefined;
+    readonly author: string | undefined;
+    readonly date: string | undefined;
     /**
      * @param {MoveRangeKind} moveKind - The move kind.
      * @param {number} markerId - The marker id.
-     * @param {string} name - The name.
-     * @param {string} author - The author.
-     * @param {string} date - The date.
+     * @param {string | undefined} name - The name; optional in the markup.
+     * @param {string | undefined} author - The author; optional in the markup.
+     * @param {string | undefined} date - The date.
      * @private
      */
-    constructor(moveKind: MoveRangeKind, markerId: number, name: string, author: string, date: string) {
+    constructor(moveKind: MoveRangeKind, markerId: number, name: string | undefined, author: string | undefined, date: string | undefined) {
+        super();
         this.moveKind = moveKind;
         this.markerId = markerId;
         this.name = name;
@@ -316,22 +613,27 @@ export class MoveRangeStart implements FeatureInline {
         this.date = date;
     }
     /**
-     * @returns {void} Nothing is returned.
+     * Creates a detached copy of this marker.
+     *
+     * @returns {MoveRangeStart} The copy.
      * @private
      */
-    releaseContent(): void {
-        return;
+    clone(): MoveRangeStart {
+        return new MoveRangeStart(this.moveKind, this.markerId, this.name, this.author, this.date);
     }
     toOpenXml(): OpenXmlElement {
         const localName: string = this.moveKind === 'moveFrom' ? 'moveFromRangeStart' : 'moveToRangeStart';
-        return wmlElement(localName, {
-            attributes: [
-                wmlAttr('id', String(this.markerId)),
-                wmlAttr('name', this.name),
-                wmlAttr('author', this.author),
-                wmlAttr('date', this.date)
-            ]
-        });
+        const attributes: OpenXmlAttribute[] = [wmlAttr('id', String(this.markerId))];
+        if (this.name !== undefined) {
+            attributes.push(wmlAttr('name', this.name));
+        }
+        if (this.author !== undefined) {
+            attributes.push(wmlAttr('author', this.author));
+        }
+        if (this.date !== undefined) {
+            attributes.push(wmlAttr('date', this.date));
+        }
+        return wmlElement(localName, { attributes });
     }
 }
 /**
@@ -339,7 +641,7 @@ export class MoveRangeStart implements FeatureInline {
  *
  * @private
  */
-export class MoveRangeEnd implements FeatureInline {
+export class MoveRangeEnd extends ParagraphItem implements FeatureInline {
     readonly moveKind: MoveRangeKind;
     readonly markerId: number;
     /**
@@ -348,15 +650,18 @@ export class MoveRangeEnd implements FeatureInline {
      * @private
      */
     constructor(moveKind: MoveRangeKind, markerId: number) {
+        super();
         this.moveKind = moveKind;
         this.markerId = markerId;
     }
     /**
-     * @returns {void} Nothing is returned.
+     * Creates a detached copy of this marker.
+     *
+     * @returns {MoveRangeEnd} The copy.
      * @private
      */
-    releaseContent(): void {
-        return;
+    clone(): MoveRangeEnd {
+        return new MoveRangeEnd(this.moveKind, this.markerId);
     }
     toOpenXml(): OpenXmlElement {
         const localName: string = this.moveKind === 'moveFrom' ? 'moveFromRangeEnd' : 'moveToRangeEnd';
@@ -371,11 +676,15 @@ function parseRunTrackChange(element: OpenXmlElement, kind: TrackChangeKind): Ru
     const changeId: number = parseDecimalId(wmlAttribute(element, 'id'));
     const author: string = wmlAttribute(element, 'author');
     if (changeId === undefined || author === undefined || author.length === 0) {
-        return new RunTrackChange(kind, -1, '', undefined, new TrackChangeRunOwner(), [], element);
+        // Keep the original element for saving, but still model the runs so that
+        // accepting or rejecting the change can keep or drop its content.
+        const looseOwner: TrackChangeRunOwner = new TrackChangeRunOwner();
+        const looseItems: TrackChangeInlineItem[] = parseTrackChangeChildren(element, looseOwner);
+        return new RunTrackChange(kind, changeId === undefined ? -1 : changeId, author === undefined ? '' : author, wmlAttribute(element, 'date'), looseOwner, looseItems, element, element);
     }
     const runOwner: TrackChangeRunOwner = new TrackChangeRunOwner();
     const items: TrackChangeInlineItem[] = parseTrackChangeChildren(element, runOwner);
-    return new RunTrackChange(kind, changeId, author, wmlAttribute(element, 'date'), runOwner, items, undefined);
+    return new RunTrackChange(kind, changeId, author, wmlAttribute(element, 'date'), runOwner, items, undefined, element);
 }
 function parseMoveRangeStart(element: OpenXmlElement, moveKind: MoveRangeKind): MoveRangeStart | undefined {
     const localName: string = moveKind === 'moveFrom' ? 'moveFromRangeStart' : 'moveToRangeStart';
@@ -386,13 +695,7 @@ function parseMoveRangeStart(element: OpenXmlElement, moveKind: MoveRangeKind): 
     const name: string = wmlAttribute(element, 'name');
     const author: string = wmlAttribute(element, 'author');
     const date: string = wmlAttribute(element, 'date');
-    if (markerId === undefined ||
-        name === undefined ||
-        name.length === 0 ||
-        author === undefined ||
-        author.length === 0 ||
-        date === undefined ||
-        date.length === 0) {
+    if (markerId === undefined) {
         return undefined;
     }
     return new MoveRangeStart(moveKind, markerId, name, author, date);
@@ -411,8 +714,13 @@ function parseMoveRangeEnd(element: OpenXmlElement, moveKind: MoveRangeKind): Mo
 function trackChangesInInlines(inlines: ReadonlyArray<ParagraphItem>): RunTrackChange[] {
     const found: RunTrackChange[] = [];
     for (const inline of inlines) {
-        if (inline instanceof FeatureInlineParagraphItem && inline.value instanceof RunTrackChange) {
-            found.push(inline.value);
+        if (inline instanceof RunTrackChange) {
+            found.push(inline);
+        }
+        for (const revision of inline.listRevisionsInternal()) {
+            if (revision instanceof RunTrackChange && found.indexOf(revision) < 0) {
+                found.push(revision);
+            }
         }
     }
     return found;
@@ -420,11 +728,8 @@ function trackChangesInInlines(inlines: ReadonlyArray<ParagraphItem>): RunTrackC
 function moveMarkersInInlines(inlines: ReadonlyArray<ParagraphItem>): MoveRangeMarker[] {
     const found: MoveRangeMarker[] = [];
     for (const inline of inlines) {
-        if (!(inline instanceof FeatureInlineParagraphItem)) {
-            continue;
-        }
-        if (inline.value instanceof MoveRangeStart || inline.value instanceof MoveRangeEnd) {
-            found.push(inline.value);
+        if (inline instanceof MoveRangeStart || inline instanceof MoveRangeEnd) {
+            found.push(inline);
         }
     }
     return found;
@@ -472,6 +777,7 @@ export function registerRevisionsFeature(): void {
     }
     registered = true;
     registerFeature({ id: REVISIONS });
+    registerParagraphElementClassifier((item: ParagraphItem): ParagraphElementType | undefined => (item instanceof RunTrackChange || item instanceof MoveRangeStart || item instanceof MoveRangeEnd ? 'revision' : undefined));
     for (const kind of TRACK_CHANGE_LOCAL_NAMES) {
         registerTrackChangeHandler(kind);
     }
@@ -512,7 +818,7 @@ export function registerRevisionsFeature(): void {
  * @private
  */
 export function runTrackChangesInParagraph(paragraph: Paragraph): ReadonlyArray<RunTrackChange> {
-    return trackChangesInInlines(paragraph.items.toArray());
+    return trackChangesInInlines(paragraph.items.snapshot());
 }
 /**
  * All modeled run/block track-change wrappers in the document body, in document order.
@@ -552,7 +858,40 @@ export function runTrackChangesInDocument(document: WordDocument): ReadonlyArray
             push(change);
         }
     });
+    for (const body of headerFooterBodies(document)) {
+        visitBlocksInDocumentOrder(body.listBlocks(), (paragraph: Paragraph) => {
+            for (const change of runTrackChangesInParagraph(paragraph)) {
+                push(change);
+            }
+        });
+    }
     return found;
+}
+/**
+ * Header and footer bodies that already hold content, for every section.
+ *
+ * @param {WordDocument} document - The document.
+ * @returns {ReadonlyArray<Body>} The result.
+ * @private
+ */
+export function headerFooterBodies(document: WordDocument): ReadonlyArray<Body> {
+    const bodies: Body[] = [];
+    for (const section of document.sections) {
+        const slots: Body[] = [
+            section.headersFooters.oddHeader,
+            section.headersFooters.firstPageHeader,
+            section.headersFooters.evenHeader,
+            section.headersFooters.oddFooter,
+            section.headersFooters.firstPageFooter,
+            section.headersFooters.evenFooter
+        ];
+        for (const slot of slots) {
+            if (slot.listBlocks().length > 0 && bodies.indexOf(slot) < 0) {
+                bodies.push(slot);
+            }
+        }
+    }
+    return bodies;
 }
 /**
  * WordDocument-order {@link RevisionRange} views for every modeled track change.
@@ -572,7 +911,7 @@ export function revisionsInDocument(document: WordDocument): ReadonlyArray<Revis
  * @private
  */
 export function moveRangeMarkersInParagraph(paragraph: Paragraph): ReadonlyArray<MoveRangeMarker> {
-    return moveMarkersInInlines(paragraph.items.toArray());
+    return moveMarkersInInlines(paragraph.items.snapshot());
 }
 /**
  * Whether inline content is a modeled run track change from this module.
@@ -583,12 +922,8 @@ export function moveRangeMarkersInParagraph(paragraph: Paragraph): ReadonlyArray
  */
 export function isRunTrackChangeInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: RunTrackChange } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === REVISIONS &&
-        inline.value instanceof RunTrackChange
-    );
+): inline is RunTrackChange {
+    return inline instanceof RunTrackChange;
 }
 /**
  * Whether inline content is a modeled move range marker from this module.
@@ -599,12 +934,8 @@ export function isRunTrackChangeInline(
  */
 export function isMoveRangeMarkerInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: MoveRangeMarker } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === REVISIONS &&
-        (inline.value instanceof MoveRangeStart || inline.value instanceof MoveRangeEnd)
-    );
+): inline is MoveRangeMarker {
+    return inline instanceof MoveRangeStart || inline instanceof MoveRangeEnd;
 }
 // Always-on on the main `@syncfusion/ej2-docx` entry: track-change inline/block handlers and
 // move-range markers re-arm after test handler resets via WordDocument.create /

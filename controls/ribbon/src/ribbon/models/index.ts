@@ -42,3 +42,4 @@ export * from './ribbon-colorpicker-settings-model';
 export * from './ribbon-combobox-settings-model';
 export * from './ribbon-dropdown-settings-model';
 export * from './ribbon-splitbutton-settings-model';
+export * from './webmcp-settings';

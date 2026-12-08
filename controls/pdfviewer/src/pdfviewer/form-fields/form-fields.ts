@@ -3893,7 +3893,27 @@ export class FormFields {
             textLayer.appendChild(span);
         }
         this.addSignaturePath(data, count);
+        this.updateSignatureIndicatorVisibility(span, data);
         return inputField;
+    }
+
+    /**
+     * Shows or hides the signature/initial indicator label based on the field value.
+     * The label is displayed only while the field is empty and is hidden once a
+     * signature/initial value is assigned, so that it never overlaps the drawn content.
+     *
+     * @param {HTMLElement} indicatorElement - The signature/initial indicator element
+     * @param {PdfRenderedFields} data - It describes about the current field data
+     * @public
+     * @returns {void}
+     */
+    public updateSignatureIndicatorVisibility(indicatorElement: HTMLElement, data: PdfRenderedFields): void {
+        if (!indicatorElement) {
+            return;
+        }
+        const hasValue: boolean = this.isSignatureField || (data && data.Value && data.Value !== '');
+        const isHidden: boolean = data && data.Visible === 1;
+        indicatorElement.style.visibility = (hasValue || isHidden) ? 'hidden' : 'visible';
     }
 
     private addSignaturePath(signData: PdfRenderedFields, count?: number): boolean {
@@ -4180,6 +4200,10 @@ export class FormFields {
             const obj: PdfFormFieldBaseModel[] = this.pdfViewer.formFieldCollection.filter((field: PdfFormFieldBaseModel) => { return annot.id.split('_')[0] === field.id; });
             if (obj.length > 0 && obj[0].visibility !== 'hidden' || !this.pdfViewer.formDesignerModule) {
                 this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, currentPage);
+            }
+            if (!this.pdfViewer.formDesignerModule && data.Value) {
+                const input: HTMLElement = document.getElementById(this.pdfViewer.element.id + 'input_' + currentPage + '_' + index);
+                this.pdfViewerBase.signatureModule.updateSignatureIndicator(input, true);
             }
         }
     }

@@ -23,7 +23,7 @@ import { officeDocumentPartName, OpcPackage } from '../../core/opc/package';
 import { partName, PartName } from '../../core/opc/part-name';
 import { registerFeaturePackagePartHandler } from '../../core/registry/package-part-handlers';
 import { registerFeatureRunLeafHandler } from '../../core/registry/run-leaf-handlers';
-import { FeatureRunParagraphItem, ParagraphItem, TextRange, Tab, CarriageReturn, Break, FeatureInlineParagraphItem, OpaqueRunItem, OpaqueParagraphItem } from '../document/text-range';
+import { FeatureRunParagraphItem, ParagraphItem, TextRange, Tab, CarriageReturn, Break, OpaqueRunItem, OpaqueParagraphItem } from '../document/text-range';
 import { ChartRunLeaf, loadChart, parseChartDrawing } from './chart-load';
 import { WordDocument } from '../document/document';
 import { FeatureId } from '../../core/registry/feature-registry';
@@ -132,6 +132,13 @@ function hydrateLoadedCharts(document: WordDocument): void {
                 }
                 if (chart !== undefined) {
                     changed = true;
+                    // The live chart takes over the tracked changes of the preserved drawing run.
+                    for (const revision of item.listRevisionsInternal()) {
+                        chart.addRevisionInternal(revision);
+                        if (revision.replaceMember !== undefined) {
+                            revision.replaceMember(item, chart);
+                        }
+                    }
                     if (chart.packageIndex !== undefined) {
                         loaded.add(chart.packageIndex);
                     }

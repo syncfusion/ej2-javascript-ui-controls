@@ -177,12 +177,19 @@ export class ActionBase {
             isNullOrUndefined(this.actionObj.start) || isNullOrUndefined(this.actionObj.end)) {
             return;
         }
-        this.updateCloneTimes();
+        // An all-day clone has no time of day to show; only the tooltip follows the interaction
+        if (!this.isAllDayInteraction()) {
+            this.updateCloneTimes();
+        }
         if (this.parent.eventTooltip && this.parent.eventSettings.enableTooltip) {
             this.parent.eventTooltip.showInteraction(
                 this.actionObj.element, this.actionObj.start, this.actionObj.end,
                 e);
         }
+    }
+
+    private isAllDayInteraction(): boolean {
+        return !!this.actionObj.event && !!this.actionObj.event[this.parent.eventFields.isAllDay];
     }
 
     private updateCloneTimes(): void {
@@ -213,7 +220,8 @@ export class ActionBase {
         let index: number = 0;
         for (const cloneElement of this.actionObj.cloneElement) {
             const timeElement: Element = cloneElement.querySelector('.' + cls.APPOINTMENT_TIME);
-            if (timeElement) {
+            // An all-day clone keeps its "All day" label: it moves by days and has no time of day to show
+            if (timeElement && !this.isAllDayInteraction()) {
                 let startTime: Date = this.actionObj.start;
                 let endTime: Date = this.actionObj.end;
                 if (multiData && multiData.length > 0) {
@@ -642,7 +650,9 @@ export class ActionBase {
     public groupedYearExactRendering(event: Record<string, any>): void {
         const start: Date = event[this.parent.eventFields.startTime] as Date;
         const end: Date = event[this.parent.eventFields.endTime] as Date;
-        const lastMonth: Date = new Date(end.getFullYear(), end.getMonth(), 1);
+        // the end is exclusive: an end at midnight on the 1st must not draw a segment in the month it does not occupy
+        const lastInstant: Date = new Date(end.getTime() > start.getTime() ? end.getTime() - 1 : end.getTime());
+        const lastMonth: Date = new Date(lastInstant.getFullYear(), lastInstant.getMonth(), 1);
         const segment: Record<string, any> = extend({}, event, null, true) as Record<string, any>;
         segment.count = 1;
         for (let month: Date = new Date(start.getFullYear(), start.getMonth(), 1); month.getTime() <= lastMonth.getTime();

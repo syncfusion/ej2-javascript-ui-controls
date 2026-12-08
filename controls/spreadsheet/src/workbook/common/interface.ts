@@ -434,6 +434,7 @@ export interface ExtendedNoteModel extends NoteModel {
     rowIdx?: number;
     colIdx?: number;
     address?: number[];
+    author?: string;
 }
 
 /**

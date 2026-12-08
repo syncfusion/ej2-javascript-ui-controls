@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Workbook, SheetModel, RowModel, CellModel, ColumnModel } from '../base/index';
 import {
@@ -11,14 +12,12 @@ import {
     FilterCollectionModel, SortCollectionModel, setFilteredCollection
 } from '../common/index';
 
-
 /**
  * Handles client-side XLSX file export and generation.
  * Maps Spreadsheet workbook models to ej2-xlsx Workbook and downloads the resulting file.
  */
 export class WorkbookSaveClient {
     private parent: Workbook;
-
 
     constructor(parent: Workbook) {
         this.parent = parent;
@@ -385,22 +384,16 @@ export class WorkbookSaveClient {
                             if (cellModel.notes && !cellWrapper.comment && !cellModel.comment && !cellWrapper.threadedComment) {
                                 let noteTextString: string = '';
                                 let isNoteVisible: boolean = false;
+                                let noteAuthor: string = '';
                                 if (typeof cellModel.notes === 'string') {
                                     noteTextString = cellModel.notes;
                                 } else if (!isNullOrUndefined(cellModel.notes)) {
-                                    noteTextString = cellModel.notes.text ? cellModel.notes.text : '';
-                                    isNoteVisible = cellModel.notes.isVisible ? true : false;
+                                    const noteModel: ExtendedNoteModel = cellModel.notes;
+                                    noteTextString = noteModel.text ? noteModel.text : '';
+                                    isNoteVisible = !!noteModel.isVisible;
+                                    noteAuthor = noteModel.author || '';
                                 }
-                                if (noteTextString) {
-                                    let noteAuthor: string = '';
-                                    if (noteTextString.indexOf(':') > -1) {
-                                        noteAuthor = noteTextString.split(':')[0].trim();
-                                    }
-                                    if (!noteAuthor) {
-                                        noteAuthor = (this.parent as any).author || '';
-                                    }
-                                    cellWrapper.addComment({ text: noteTextString, isVisible: isNoteVisible, author: noteAuthor });
-                                }
+                                cellWrapper.addComment({ text: noteTextString, isVisible: isNoteVisible, author: noteAuthor });
                             }
                             if (cellModel.comment && !cellWrapper.threadedComment) {
                                 const threadedComment: ThreadedCommentModel = cellModel.comment;
@@ -775,13 +768,7 @@ export class WorkbookSaveClient {
                 if (!isNullOrUndefined(rowIndex) && !isNullOrUndefined(columnIndex)) {
                     const cellWrapper: XlsxCell = xlsxSheet.cell(rowIndex + 1, columnIndex + 1);
                     if (cellWrapper && noteItem.text && !cellWrapper.comment && !cellWrapper.threadedComment) {
-                        let noteAuthor: string = '';
-                        if (noteItem.text.indexOf(':') > -1) {
-                            noteAuthor = noteItem.text.split(':')[0].trim();
-                        }
-                        if (!noteAuthor) {
-                            noteAuthor = (this.parent as any).author || '';
-                        }
+                        const noteAuthor: string = noteItem.author || '';
                         cellWrapper.addComment({ text: noteItem.text, isVisible: noteItem.isVisible ? true : false, author: noteAuthor });
                     }
                 }

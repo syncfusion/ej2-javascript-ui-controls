@@ -3,7 +3,7 @@ import { performUndoRedo, updateUndoRedoCollection, enableToolbarItems, ICellRen
 import { UndoRedoEventArgs, setActionData, getBeforeActionData, updateAction, processSheetNotes } from '../common/index';
 import { BeforeActionData, PreviousCellDetails, CollaborativeEditArgs, setUndoRedo, getUpdateUsingRaf } from '../common/index';
 import { selectRange, clearUndoRedoCollection, setMaxHgt, getMaxHgt, setRowEleHeight } from '../common/index';
-import { getRangeFromAddress, getRangeIndexes, BeforeCellFormatArgs, workbookEditOperation, SortCollectionModel, clearCFRule, isHeightCheckNeeded, RowModel, getRow, ColumnModel, getColumn, checkColumnValidation } from '../../workbook/index';
+import { getRangeFromAddress, getRangeIndexes, BeforeCellFormatArgs, workbookEditOperation, workbookFormulaOperation, SortCollectionModel, clearCFRule, isHeightCheckNeeded, RowModel, getRow, ColumnModel, getColumn, checkColumnValidation } from '../../workbook/index';
 import { getSheet, Workbook, checkUniqueRange, checkSortRange, reApplyFormula, getCellAddress, getSwapRange, setColumn } from '../../workbook/index';
 import { getIndexesFromAddress, getSheetNameFromAddress, updateSortedDataOnCell, getSheetIndexFromAddress } from '../../workbook/index';
 import { sortComplete, ConditionalFormatModel, ApplyCFArgs, ImageModel, isImported, cellValidation } from '../../workbook/index';
@@ -1078,8 +1078,8 @@ export class UndoRedo {
 
     private updateCellDetails(
         cells: PreviousCellDetails[], sheet: SheetModel, range: number[], isRefresh: boolean, args?: CollaborativeEditArgs,
-        preventEvt?: boolean, isColSelected?: boolean, isUndoRedo?: boolean, isFromAutoFillOption?: boolean): void {
-        const len: number = cells.length;
+        preventEvt?: boolean, isColSelected?: boolean, isUndoRedo?: boolean, isFromAutoFillOption?: boolean ): void {
+        let isBulkDependent: boolean;
         const triggerEvt: boolean = args && !preventEvt && (args.action === 'cellSave' || args.action === 'cellDelete' ||
             args.action === 'autofill' || args.action === 'clipboard');
         let cellElem: HTMLElement; let prevCell: CellModel; let select: boolean;
@@ -1091,8 +1091,11 @@ export class UndoRedo {
         if (args.action === 'cellDelete') {
             isDelete = false;
             deletedRange = range;
+            const calcInst: any = (this.parent as any).workbookFormulaModule &&
+                (this.parent as any).workbookFormulaModule.calculateInstance;
+            isBulkDependent = cells.length > 1000 || (calcInst && calcInst.getDependentCells().size > 100);
         }
-        for (let i: number = 0; i < len; i++) {
+        for (let i: number = 0; i < cells.length; i++) {
             if (isColSelected || isUndefined(cells[i as number].rowIndex)) {
                 setColumn(sheet, cells[i as number].colIndex, { validation: cells[i as number].validation });
                 continue;
@@ -1115,27 +1118,35 @@ export class UndoRedo {
                 if (prevCell.style.fontSize && (!cells[i as number].style || !(cells[i as number].style as CellStyleModel).fontSize)) {
                     prevCell.style.fontSize = '11pt'; select = true;
                     this.parent.notify(
-                        applyCellFormat, <CellFormatArgs>{ style: { fontSize: '11pt' }, rowIdx: cells[i as number].rowIndex, colIdx:
-                        cells[i as number].colIndex, lastCell: true, isHeightCheckNeeded: true, manualUpdate: true, onActionUpdate: true });
+                        applyCellFormat, <CellFormatArgs>{
+                            style: { fontSize: '11pt' }, rowIdx: cells[i as number].rowIndex, colIdx:
+                                cells[i as number].colIndex, lastCell: true, isHeightCheckNeeded: true,
+                            manualUpdate: true, onActionUpdate: true
+                        });
                 }
                 if (prevCell.style.fontFamily && (!cells[i as number].style || !(cells[i as number].style as CellStyleModel).fontFamily)) {
                     select = true; prevCell.style.fontFamily = 'Calibri';
                     this.parent.notify(
-                        applyCellFormat, <CellFormatArgs>{ style: { fontFamily: 'Calibri' }, rowIdx: cells[i as number].rowIndex, colIdx:
-                        cells[i as number].colIndex, lastCell: true, isHeightCheckNeeded: true, manualUpdate: true, onActionUpdate: true });
+                        applyCellFormat, <CellFormatArgs>{
+                            style: { fontFamily: 'Calibri' }, rowIdx: cells[i as number].rowIndex, colIdx:
+                                cells[i as number].colIndex, lastCell: true, isHeightCheckNeeded: true,
+                            manualUpdate: true, onActionUpdate: true
+                        });
                 }
             }
             if (prevCell.image && args && args.action === 'clipboard') {
                 prevCell.image.forEach((image: ImageModel): void => {
                     this.parent.notify(
-                        deleteImage, { id: image.id, sheet: sheet, preventEventTrigger: true, rowIdx: cells[i as number].rowIndex,
-                            colIdx: cells[i as number].colIndex });
+                        deleteImage, {
+                            id: image.id, sheet: sheet, preventEventTrigger: true, rowIdx: cells[i as number].rowIndex,
+                            colIdx: cells[i as number].colIndex
+                        });
                 });
             }
             const currentCell: PreviousCellDetails = {
                 value: (
                     cells[i as number].formula && (cells[i as number].formula.toUpperCase().includes('UNIQUE')
-                    || cells[i as number].formula.toUpperCase().includes('SORT'))
+                        || cells[i as number].formula.toUpperCase().includes('SORT'))
                 ) ? null : cells[i as number].value, formula: cells[i as number].formula
             };
             if (cells[i as number].format) { currentCell.format = cells[i as number].format; }
@@ -1176,23 +1187,26 @@ export class UndoRedo {
             if (cells[i as number].formattedText) { currentCell.formattedText = cells[i as number].formattedText; }
             if (cells[i as number].richText) { currentCell.richText = cells[i as number].richText; }
             setCell(cells[i as number].rowIndex, cells[i as number].colIndex, sheet, currentCell);
-            evtArgs = {
-                action: 'updateCellValue', address: [cells[i as number].rowIndex, cells[i as number].colIndex,
-                    cells[i as number].rowIndex, cells[i as number].colIndex],
-                notes: cells[i as number].notes ? (cells[i as number].notes as NoteModel).text : undefined,
-                value: cells[i as number].formula ? cells[i as number].formula : cells[i as number].value,
-                sheetIndex: getSheetIndex(this.parent, sheet.name), skipFormatCheck: isImported(this.parent),
-                isDelete: isDelete, deletedRange: deletedRange, actionName: args.action
-            };
-            this.parent.notify(workbookEditOperation, evtArgs);
-            if (cf && !cfRefreshAll) {
-                cfRefreshAll = <boolean>evtArgs.isFormulaDependent;
+            if (!isBulkDependent) {
+                evtArgs = {
+                    action: 'updateCellValue', address: [cells[i as number].rowIndex, cells[i as number].colIndex,
+                        cells[i as number].rowIndex, cells[i as number].colIndex],
+                    notes: cells[i as number].notes ? (cells[i as number].notes as NoteModel).text : undefined,
+                    value: cells[i as number].formula ? cells[i as number].formula : cells[i as number].value,
+                    sheetIndex: getSheetIndex(this.parent, sheet.name), skipFormatCheck: isImported(this.parent),
+                    isDelete: isDelete, deletedRange: deletedRange, actionName: args.action
+                };
+                this.parent.notify(workbookEditOperation, evtArgs);
+                if (cf && !cfRefreshAll) {
+                    cfRefreshAll = <boolean>evtArgs.isFormulaDependent;
+                }
             }
             if (args && args.action === 'format' && args.eventArgs.requestType === 'NumberFormat' && currentCell.wrap &&
                 currentCell.format !== prevCell.format && !getRow(sheet, cells[i as number].rowIndex).customHeight) {
                 this.parent.notify(wrapEvent, {
                     range: [cells[i as number].rowIndex, cells[i as number].colIndex, cells[i as number].rowIndex,
-                        cells[i as number].colIndex], wrap: true, sheet: sheet, initial: true, isOtherAction: true });
+                        cells[i as number].colIndex], wrap: true, sheet: sheet, initial: true, isOtherAction: true
+                });
             } else if ((args && args.action === 'wrap' && args.eventArgs.wrap) || (prevCell.wrap && !cells[i as number].wrap)) {
                 this.parent.notify(wrapEvent, {
                     range: [cells[i as number].rowIndex, cells[i as number].colIndex, cells[i as number].rowIndex,
@@ -1217,19 +1231,30 @@ export class UndoRedo {
             }
             if (cells[i as number].validation) {
                 this.parent.notify(
-                    cellValidation, { rules: cells[i as number].validation,
-                        range: `${sheet.name}!${getCellAddress(cells[i as number].rowIndex, cells[i as number].colIndex)}` });
+                    cellValidation, {
+                        rules: cells[i as number].validation,
+                        range: `${sheet.name}!${getCellAddress(cells[i as number].rowIndex, cells[i as number].colIndex)}`
+                    });
             }
             if (triggerEvt && cells[i as number].value !== prevCell.value) {
                 this.parent.trigger(
-                    'cellSave', { element: null, value: cells[i as number].value, oldValue: prevCell.value, formula:
-                        cells[i as number].formula, cancel: false,
-                    address: `${sheet.name}!${getCellAddress(cells[i as number].rowIndex, cells[i as number].colIndex)}`,
-                    displayText: this.parent.getDisplayText(cells[i as number]) });
+                    'cellSave', {
+                        element: null, value: cells[i as number].value, oldValue: prevCell.value, formula:
+                            cells[i as number].formula, cancel: false,
+                        address: `${sheet.name}!${getCellAddress(cells[i as number].rowIndex, cells[i as number].colIndex)}`,
+                        displayText: this.parent.getDisplayText(cells[i as number])
+                    });
             }
             if (cf && !cfRefreshAll) {
                 updateCFModel(cf, cfRule, cells[i as number].rowIndex, cells[i as number].colIndex);
             }
+        }
+        if (isBulkDependent) {
+            this.parent.notify(workbookFormulaOperation, { action: 'ClearDependentCellCollection' });
+            this.parent.notify(workbookFormulaOperation, {
+                action: 'calculateNow', sheets: [sheet], scope: 'Sheet', isRefresh: true
+            });
+            if (cf) { cfRefreshAll = true; }
         }
         if (isRefresh) {
             if (range[0] === range[2] && range[1] === range[3]) {

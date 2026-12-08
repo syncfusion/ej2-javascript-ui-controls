@@ -25,6 +25,10 @@ import { ColorValue } from '../../core/theme/color-value';
 import { officeRootNamespace } from '../../core/xml/office-dialect';
 import { PML_NS } from '../../core/presentation/constants';
 import { NotesError } from './errors';
+import { addChart, AddChartOptions } from '../charts/add-chart';
+import { Chart } from '../charts/chart';
+import { upgradeChartShapes } from '../charts/as-chart-handle';
+import { Presentation } from '../../core/package/presentation';
 /** Native common-slide family with direct authoring and immediate guarded part publication. @internal */
 export class NotesCommonPart {
     /** Absolute source part identity; unrelated parts and relationships are never rewritten. */
@@ -33,6 +37,8 @@ export class NotesCommonPart {
     private readonly rootName: 'notes' | 'notesMaster' | 'handoutMaster';
     private readonly contentType: string;
     private readonly autoPersist: boolean;
+    /** Owning presentation supplier; required for chart insert and chart-handle upgrade. */
+    protected presentationProvider: (() => Presentation | undefined) | undefined;
     private root: OoxmlElement | undefined;
     private sourceXml: string | undefined;
     /** @param {string} partName - Actual source part.
@@ -52,7 +58,7 @@ export class NotesCommonPart {
      *
      * @remarks
      * Supports {@link ShapeCollection.addTextBox}, {@link ShapeCollection.addShape},
-     * {@link ShapeCollection.addPicture}, {@link ShapeCollection.removePicture}, and
+     * {@link ShapeCollection.addPicture}, {@link ShapeCollection.addChart} (notes slides bound to a presentation; chart frames load as `Chart`), {@link ShapeCollection.removePicture}, and
      * {@link ShapeCollection.remove}. New drawing element ids are allocated on this
      * part only and existing `cNvPr/@id` values are never renumbered. Picture insert
      * embeds a new `/ppt/media/` part and an Internal image relationship on this
@@ -74,7 +80,11 @@ export class NotesCommonPart {
                 this.flush();
             }
         };
-        return bindShapeCollection(() => walkSlideShapeTree(root, this.access.limits, this.partName, media, onMutate), {
+        return bindShapeCollection(() => {
+            const walked: ReadonlyArray<Shape> = walkSlideShapeTree(root, this.access.limits, this.partName, media, onMutate);
+            const owner: Presentation | undefined = this.presentationProvider === undefined ? undefined : this.presentationProvider();
+            return owner === undefined ? walked : upgradeChartShapes(walked, owner);
+        }, {
             addTextBox: (options?: AddTextBoxOptions): Shape => {
                 const args: {
                     root: OoxmlElement;
@@ -133,8 +143,20 @@ export class NotesCommonPart {
                     onMutate
                 });
             },
-            addChart: (): never => {
-                throw new Error('Notes slide shapes do not support addChart. Use Slide.shapes.addChart() on a slide.');
+            addChart: (options: AddChartOptions): Chart => {
+                const document: Presentation | undefined = this.presentationProvider === undefined ? undefined : this.presentationProvider();
+                if (document === undefined) {
+                    throw new InvalidPackageError('Chart insert requires a notes slide bound to a presentation',
+                                                  { partName: this.partName });
+                }
+                return addChart({
+                    partName: this.partName,
+                    getPresentation: (): Presentation => document,
+                    getLimits: (): SecurityLimits => this.access.limits,
+                    getRoot: (): OoxmlElement => root,
+                    notifyMutate: onMutate,
+                    getMediaAccess: (): PictureMediaAccess => media
+                }, options);
             },
             addTable: (): never => {
                 throw new Error('Notes slide shapes do not support addTable. Use Slide.shapes.addTable() on a slide.');

@@ -319,8 +319,8 @@ export class HtmlEditor {
                         currentChild = currentChild.nextElementSibling;
                         continue;
                     }
-                    if (currentChild.textContent.replace(regEx, '').trim().length > 0 && currentChild.textContent.includes('\u200B')) {
-                        this.removeZeroWidthSpaces(currentChild, regEx);
+                    if (currentChild.contains(focusNode) && currentChild.textContent.replace(regEx, '').trim().length > 0 && currentChild.textContent.includes('\u200B')) {
+                        this.removeZeroWidthSpaces(currentChild, regEx, true);
                     }
                     currentChild = currentChild.nextElementSibling;
                 }
@@ -381,15 +381,21 @@ export class HtmlEditor {
         }
         this.isSlashMenuOpen = false;
     }
-    private removeZeroWidthSpaces(node: Node, regex: RegExp): void {
+    private removeZeroWidthSpaces(node: Node, regex: RegExp, keepPlaceholders: boolean = false): void {
         if (node.nodeType === Node.TEXT_NODE) {
+            if (keepPlaceholders && node.textContent.replace(regex, '').length === 0) {
+                return;
+            }
             if (node.textContent !== null) {
                 node.textContent = node.textContent.replace(regex, '');
             }
             return;
         }
+        if ((node as HTMLElement).contentEditable === 'false') {
+            return;
+        }
         node.childNodes.forEach((child: ChildNode) => {
-            this.removeZeroWidthSpaces(child, regex);
+            this.removeZeroWidthSpaces(child, regex, keepPlaceholders);
         });
     }
 

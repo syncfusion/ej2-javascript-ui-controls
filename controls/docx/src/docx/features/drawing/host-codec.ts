@@ -371,6 +371,10 @@ export function findFirstElement(root: OpenXmlElement, namespaceUri: string, loc
         return root;
     }
     for (const child of elementChildren(root)) {
+        // Text box content is a story of its own: a picture or shape in it is not a property of this host.
+        if (child.localName === 'txbxContent' && isWml(child, 'txbxContent')) {
+            continue;
+        }
         const found: OpenXmlElement = findFirstElement(child, namespaceUri, localName);
         if (found !== undefined) {
             return found;

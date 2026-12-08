@@ -1277,8 +1277,9 @@ export class Selection implements IAction {
         }
         if (!this.parent.isPersistSelection || (this.parent.isPersistSelection && !this.parent.isEdit) ||
             (!isNullOrUndefined(this.checkedTarget) && this.checkedTarget.classList.contains('e-checkselectall'))) {
-            const span: Element = this.parent.element.querySelector('.e-gridpopup').querySelector('span');
-            if (span.classList.contains('e-rowselect')) {
+            const span: Element | null = this.parent.element.querySelector('.e-gridpopup') ?
+                this.parent.element.querySelector('.e-gridpopup').querySelector('span') : null;
+            if (span && span.classList.contains('e-rowselect')) {
                 span.classList.remove('e-spanclicked');
             }
             if (!this.hasProtectedRows() && (this.parent.isPersistSelection || this.parent.isRemote())) {

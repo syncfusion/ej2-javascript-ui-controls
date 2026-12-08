@@ -5,10 +5,12 @@
  */
 import { WordDocument } from '../document/document';
 import { Paragraph } from '../document/paragraph';
+import { Body } from '../document/body';
 import { FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
 import { isWml } from '../document/wml';
 import { MARKUP_COMPATIBILITY_NAMESPACE } from '../../core/mc/index';
-import { registerFeature, registerFeatureRunLeafHandler } from '../../core/registry/index';
+import { registerFeature, registerFeatureRunLeafHandler, registerParagraphItemBodyWalker, registerParagraphItemBodiesProvider } from '../../core/registry/index';
+import { visitBlocksInDocumentOrder } from '../../core/registry/materialize-handlers';
 import { OpenXmlElement } from '../../core/xml/index';
 import { A_NS, attributeValue, findFirstElement, preferredDrawingElement, readDocPrIdentity, R_NS, WP_NS } from './host-codec';
 import { CHART_GRAPHIC_DATA_URI, CHART_GRAPHIC_DATA_URI_STRICT, DIAGRAM_GRAPHIC_DATA_URI, DIAGRAM_GRAPHIC_DATA_URI_STRICT, DRAWING, WORDML_2010_NAMESPACE, WORDPROCESSING_INK_URI } from './types';
@@ -17,6 +19,12 @@ import { elementChildren, isElement } from './residual-utils';
 const PIC_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 export function isInlinePictureDrawing(element: OpenXmlElement): boolean {
     if (!isWml(element, 'drawing')) {
+        return false;
+    }
+    // The outermost graphic decides: a shape or group whose text box holds a picture is not a picture.
+    const outerGraphicData: OpenXmlElement = findFirstElement(element, A_NS, 'graphicData');
+    const outerUri: string = outerGraphicData === undefined ? undefined : attributeValue(outerGraphicData, '', 'uri');
+    if (outerUri !== undefined && outerUri !== PIC_NS) {
         return false;
     }
     const inline: OpenXmlElement = findFirstElement(element, WP_NS, 'inline');
@@ -240,3 +248,39 @@ export function drawingsInDocument(document: WordDocument): ReadonlyArray<Drawin
     }
     return found;
 }
+
+/**
+ * Visits the paragraphs of the text box bodies of a shape and of its nested shapes.
+ *
+ * @param {DrawingShape} shape - The shape.
+ * @param {Function} visit - The visit.
+ * @returns {void} Nothing is returned.
+ */
+function visitShapeParagraphs(shape: DrawingShape, visit: (paragraph: Paragraph) => void): void {
+    if (shape.isTextBox()) {
+        visitBlocksInDocumentOrder(shape.textBody.rawBlocks(), visit);
+    }
+    for (const child of shape.children()) {
+        visitShapeParagraphs(child, visit);
+    }
+}
+registerParagraphItemBodyWalker((item: ParagraphItem, visit: (paragraph: Paragraph) => void): void => {
+    for (const shape of drawingShapesFromLeaves([item])) {
+        visitShapeParagraphs(shape, visit);
+    }
+});
+
+function shapeBodies(shape: DrawingShape): Body[] {
+    const bodies: Body[] = shape.isTextBox() ? [shape.textBody] : [];
+    for (const child of shape.children()) {
+        bodies.push(...shapeBodies(child));
+    }
+    return bodies;
+}
+registerParagraphItemBodiesProvider((item: ParagraphItem): ReadonlyArray<Body> => {
+    const bodies: Body[] = [];
+    for (const shape of drawingShapesFromLeaves([item])) {
+        bodies.push(...shapeBodies(shape));
+    }
+    return bodies;
+});

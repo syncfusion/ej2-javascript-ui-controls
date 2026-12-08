@@ -1,4 +1,5 @@
 import { FeatureInline } from '../../features/document/feature-inline';
+import { ParagraphItem } from '../../features/document/paragraph-item';
 import { WML } from '../../features/document/wml';
 import { OpenXmlElement } from '../xml/index';
 import { FeatureId } from './feature-registry';
@@ -10,7 +11,7 @@ import { FeatureId } from './feature-registry';
 export type FeatureInlineContent = {
     readonly type: 'feature';
     readonly featureId: FeatureId;
-    readonly value: FeatureInline;
+    readonly value: ParagraphItem & FeatureInline;
 };
 /**
  *  Internal feature handler interface. Not part of the public API.
@@ -22,7 +23,7 @@ export interface FeatureInlineHandler {
     readonly wmlLocalName: string;
     /** When omitted, the WordprocessingML transitional namespace is assumed. */
     readonly namespaceUri?: string;
-    tryParse(element: OpenXmlElement): FeatureInline | undefined;
+    tryParse(element: OpenXmlElement): (ParagraphItem & FeatureInline) | undefined;
 }
 const handlersByLocalName: Map<string, FeatureInlineHandler> = new Map<string, FeatureInlineHandler>();
 function elementMatchesHandler(element: OpenXmlElement, handler: FeatureInlineHandler): boolean {
@@ -63,7 +64,7 @@ export function tryParseFeatureInline(element: OpenXmlElement): FeatureInlineCon
     if (handler === undefined || !elementMatchesHandler(element, handler)) {
         return undefined;
     }
-    const value: FeatureInline = handler.tryParse(element);
+    const value: (ParagraphItem & FeatureInline) | undefined = handler.tryParse(element);
     if (value === undefined) {
         return undefined;
     }

@@ -81,6 +81,14 @@ import {
 } from './protected-ranges';
 import { findDrawingInsertIndex, serializeDrawingElementXml } from './text-boxes';
 import { findLegacyDrawingInsertIndex, serializeLegacyDrawingElementXml } from './form-controls';
+import {
+    SparklineGroupsModel,
+    EMPTY_SPARKLINE_GROUPS_MODEL,
+    SPARKLINE_EXTENSION_GUID,
+    SPARKLINE_NAMESPACES,
+    parseSparklineGroupsXml as parseSparklineGroupsFromXml,
+    serializeSparklineGroupsXml
+} from './sparklines';
 
 /** Default ceiling for cells materialized from sheetData. */
 export const DEFAULT_MAX_SHEET_CELLS: 5000000 = 5_000_000;
@@ -178,6 +186,12 @@ export interface WorksheetXmlModel {
      * `scenarios` / `autoFilter`.
      */
     readonly protectedRanges: ProtectedRangesModel;
+    /**
+     * Parsed `extLst` / `x14:sparklineGroups` model.
+     * Empty when absent or all sparkline groups soft-skipped.
+     * @private
+     */
+    readonly sparklineGroups: SparklineGroupsModel;
 }
 
 const EMPTY_COLS: ColumnsModel = { entries: [] };
@@ -296,6 +310,7 @@ export function parseWorksheetXml(
     let autoFilter: AutoFilterModel = EMPTY_AUTO_FILTER;
     let sheetProtection: SheetProtectionModel = EMPTY_SHEET_PROTECTION;
     let protectedRanges: ProtectedRangesModel = EMPTY_PROTECTED_RANGES;
+    let extLstXml: string | undefined;
     let dimensionRef: string | undefined;
     let hadDimension: boolean = false;
     let seenSheetData: boolean = false;
@@ -404,6 +419,12 @@ export function parseWorksheetXml(
             protectedRanges = parseProtectedRangesXml(child);
             continue;
         }
+        if (local === 'extLst') {
+            // Model sparklineGroups from extension list; preserve whole extLst.
+            // extLst may contain multiple extensions; we extract x14:sparklineGroups.
+            extLstXml = child;
+            continue;
+        }
         // drawing and other unsupported children stay in preserve bags.
         if (!seenSheetData) {
             beforeSheetDataXml.push(child);
@@ -432,6 +453,19 @@ export function parseWorksheetXml(
     }
     const pageSetup: PageSetupModel = mergePageSetupParse(pageSetupParts);
 
+    // Parse sparklineGroups from extLst if present
+    let sparklineGroupsModel: SparklineGroupsModel = EMPTY_SPARKLINE_GROUPS_MODEL;
+    if (extLstXml) {
+        const extElement: Element = new DOMParser().parseFromString(extLstXml, 'text/xml').documentElement;
+        const parsedGroups = parseSparklineGroupsFromXml(extElement);
+        if (parsedGroups && parsedGroups.length > 0) {
+            sparklineGroupsModel = {
+                entries: parsedGroups,
+                extraAttrsXml: ''
+            };
+        }
+    }
+
     return {
         cells,
         rows: { entries: rowEntries },
@@ -452,7 +486,8 @@ export function parseWorksheetXml(
         tableParts,
         sortState,
         sheetProtection,
-        protectedRanges
+        protectedRanges,
+        sparklineGroups: sparklineGroupsModel
     };
 }
 
@@ -533,6 +568,16 @@ export function serializeWorksheetXml(model: {
     readonly stripBagLegacyDrawing?: boolean;
     /** Force dimension emission even when empty (omit by default). */
     readonly emitEmptyDimension?: boolean;
+    /**
+     * Modeled sparklineGroups; omitted from output when empty/absent.
+     * Schema order: after protectedRanges, wrapped in extLst.
+     */
+    readonly sparklineGroups?: SparklineGroupsModel;
+    /**
+     * Name of the worksheet (used for formula qualification in sparklines).
+     * Optional; when absent, sparkline formulas are not qualified.
+     */
+    readonly worksheetName?: string;
 }): Uint8Array {
     const lines: string[] = [];
     lines.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>');
@@ -761,6 +806,31 @@ export function serializeWorksheetXml(model: {
         const locals: string[] = afterFiltered.map((c: string): string => elementLocalName(c));
         const insertAt: number = findLegacyDrawingInsertIndex(locals);
         afterFiltered.splice(insertAt, 0, legacyXml);
+    }
+
+    // CT_Worksheet: sparklineGroups wrapped in extLst (must be at very end, before closing tag).
+    const sparklineGroupsModel: SparklineGroupsModel | undefined = model.sparklineGroups;
+    if (sparklineGroupsModel && sparklineGroupsModel.entries && sparklineGroupsModel.entries.length > 0) {
+        const sparklineGroupsEl: Element | null = serializeSparklineGroupsXml(Array.from(sparklineGroupsModel.entries), model.worksheetName);
+        if (sparklineGroupsEl) {
+            // Wrap in extLst with proper namespace structure per MS-XLSX §2.2.4.12
+            const extLstEl: Element = document.createElementNS(SML_NS, 'extLst');
+            const extEl: Element = document.createElementNS(SML_NS, 'ext');
+
+            // Set extension URI to sparkline extension GUID (not namespace URL)
+            extEl.setAttribute('uri', SPARKLINE_EXTENSION_GUID);
+
+            // Declare x14 namespace on ext element for sparkline element scope
+            extEl.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:x14', SPARKLINE_NAMESPACES.x14);
+
+            // Declare xm namespace on ext element for formula elements (xm:f, xm:sqref)
+            extEl.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xm', SPARKLINE_NAMESPACES.xm);
+
+            extEl.appendChild(sparklineGroupsEl);
+            extLstEl.appendChild(extEl);
+            const extLstXml: string = extLstEl.outerHTML;
+            afterFiltered.push(extLstXml);
+        }
     }
 
     const tpXml: string = serializeTablePartsXml(model.tableParts != null ? model.tableParts : { relIds: [], extraAttrsXml: '' });

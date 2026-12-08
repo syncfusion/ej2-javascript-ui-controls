@@ -15,7 +15,8 @@ import { isFeatureMultiPackagePart, FeatureMultiPackagePart } from './feature-mu
 import { ResourceLimitOverrides } from '../../core/security/limits';
 import { altChunksInBlocks, bindAltChunkDocument, ensureCoreBlockHandlers, AltChunkAnchor } from './alt-chunk';
 import { ensureAlwaysOnBodyFeaturesRegistered } from './body-always-on';
-import { parseBodyBlocks, serializeBodyBlocks, stabilizeBodyLevelBookmarks } from './body-blocks';
+import { parseBodyBlocks, serializeBodyBlocks } from './body-blocks';
+import { resetBookmarkImportLookup, bookmarkCollectionFor } from '../bookmarks/index';
 import { Body } from './body';
 import { LoadOptions } from './load-options';
 import { ImportOptions, isValidImportOptions, normalizeImportOptions, NormalizedImportOptions } from './import-options';
@@ -127,6 +128,20 @@ let cloneDocumentHandler: CloneDocumentHandler | undefined;
  */
 export function registerCloneDocumentHandler(handler: CloneDocumentHandler): void {
     cloneDocumentHandler = handler;
+}
+
+let afterLoadHandler: ((document: WordDocument) => void) | undefined;
+
+/**
+ * Registers a handler that runs once after a document is loaded from a package. The revisions
+ * module uses it to bind tracked changes to the format objects (kept out of this module to avoid load-time cycles).
+ *
+ * @param {Function} handler - The handler.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function registerAfterLoadHandler(handler: (document: WordDocument) => void): void {
+    afterLoadHandler = handler;
 }
 
 let htmlConverterRegistered: HtmlConverter | undefined;
@@ -260,20 +275,16 @@ export class WordDocument {
     private sequenceFieldValues: WeakMap<any, number> | undefined;
 
     /**
-     * Create an independent clone of this document.
+     * Creates the duplicate copy of this WordDocument.
      *
-     * Performs deep cloning of all document content:
-     * - Main body (sections, paragraphs, tables, content controls, etc.)
-     * - Styles and numbering (paragraph and character styles, list definitions)
-     * - Images and linked resources (embedded media, hyperlinks)
-     * - Document properties (title, author, subject, etc.)
-     * - Headers and footers (all section-specific headers/footers)
-     *
-     * The cloned document is fully independent with no shared mutable state.
-     * All references, styles, and resources are remapped for the destination.
-     *
-     * @returns {WordDocument} A new, independent document with all content and resources.
+     * @returns {WordDocument} The duplicate copy of this WordDocument.
      * @throws {InvalidArgumentError} when the default package entry is not loaded, so cloning is unavailable.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let clonedDocument: WordDocument = document.clone();
+     * clonedDocument.save('Cloned.docx');
+     * ```
      * @public
      */
     clone(): WordDocument {
@@ -289,30 +300,66 @@ export class WordDocument {
     }
 
     /**
-     * Imports the content of another document after the existing content of this document.
+     * Imports contents from the source document to the destination document by specifying whether to
+     * import styles that have the same name between the source and destination document.
      *
-     * The source is not changed. Imported content is a copy. A failed import is not rolled back.
+     * ```typescript
+     * let source: WordDocument = WordDocument.open(sourceData);
+     * let destination: WordDocument = WordDocument.open(destinationData);
+     * destination.importContent(source, true, false);
+     * destination.save('Result.docx');
+     * ```
      *
-     * @param {WordDocument} source - The document to import from.
-     * @param {boolean} importStyles - `true` (default) merges styles and resolves same-name
-     * conflicts with a generated style name; `false` imports no style definitions.
-     * @param {boolean} mergeLastAndFirstSections - When `true`, the first source section is joined to the
-     * destination's last section.
+     * @param {WordDocument} source - The source WordDocument whose contents are appended at the end of
+     * the current WordDocument instance.
+     * @param {boolean} importStyles - Set to `true` to import all the styles from the source document to the
+     * destination document (a same-name conflict gets a generated style name); otherwise, `false`.
+     * @param {boolean} mergeLastAndFirstSections - If `true`, the content of the first source section is
+     * appended to the last section of the destination document, and the remaining source sections are
+     * cloned as new sections; otherwise, all source sections are cloned as new sections.
      * @returns {void} Nothing is returned.
      * @throws {InvalidArgumentError} when an argument is invalid. The destination is not changed.
      * @public
      */
     importContent(source: WordDocument, importStyles?: boolean, mergeLastAndFirstSections?: boolean): void;
     /**
-     * Imports the content of another document after the existing content of this document,
-     * using {@link ImportOptions} flags to select the style mode and list handling.
+     * Imports contents from the source document to the destination document with various import options.
      *
-     * The source is not changed. Imported content is a copy. A failed import is not rolled back.
+     * EJ2 DOCX supports importing contents from the source document to the destination document with
+     * various import options similar to Microsoft Word copy and paste options. The supported
+     * {@link ImportOptions} are:
      *
-     * @param {WordDocument} source - The document to import from.
-     * @param {ImportOptions} importOptions - Style mode and list flags; no document-level style merge is performed.
-     * @param {boolean} mergeLastAndFirstSections - When `true`, the first source section is joined to the
-     * destination's last section. Has no effect with {@link ImportOptions.KeepTextOnly}.
+     * - `KeepSourceFormatting` - Imports the contents from the source document, applies the default style
+     * (Normal), and preserves all other formatting as direct formatting in order to preserve the contents
+     * as in the source document. Header and footer contents are imported similar to the
+     * `UseDestinationStyles` option.
+     * - `MergeFormatting` - Imports the contents of the source document to the destination document, and
+     * applies the formatting of surrounding content to the destination document. Merges formatting of the
+     * contents surrounding it by preserving some of the source formatting (such as bold, italic,
+     * underline, and so on). Header and footer contents are imported similar to the
+     * `UseDestinationStyles` option.
+     * - `KeepTextOnly` - Imports only the text from the source document to the destination document
+     * (tables, textboxes, pictures, headers, footers, and so on, are removed), similar to content copied
+     * from a text file (.txt).
+     * - `UseDestinationStyles` - Imports the contents of the source document to the destination document,
+     * and applies the styles present in the destination document, or imports the source style to the
+     * destination document when there is no style with the same name in the destination document.
+     *
+     * ```typescript
+     * let source: WordDocument = WordDocument.open(sourceData);
+     * let destination: WordDocument = WordDocument.open(destinationData);
+     * destination.importContent(source, ImportOptions.KeepSourceFormatting, false);
+     * destination.save('Result.docx');
+     * ```
+     *
+     * @param {WordDocument} source - The source WordDocument whose contents are appended at the end of
+     * the current WordDocument instance.
+     * @param {ImportOptions} importOptions - The ImportOptions that represents the options to import the
+     * source document contents to the destination document.
+     * @param {boolean} mergeLastAndFirstSections - If `true`, the content of the first source section is
+     * appended to the last section of the destination document, and the remaining source sections are
+     * cloned as new sections; otherwise, all source sections are cloned as new sections. Has no effect
+     * with {@link ImportOptions.KeepTextOnly}.
      * @returns {void} Nothing is returned.
      * @throws {InvalidArgumentError} when an argument is invalid. The destination is not changed.
      * @public
@@ -422,7 +469,8 @@ export class WordDocument {
         );
         const body: OpenXmlElement = documentBody(root);
         const parseCtx: BodyBlockParseContext = detachedBodyBlockParseContext();
-        const blocks: BlockContent[] = [];
+        resetBookmarkImportLookup();
+        const bodyChildren: OpenXmlElement[] = [];
         let sectPr: OpenXmlElement | undefined;
         for (const child of body.children) {
             if (child.kind !== 'element') {
@@ -432,10 +480,10 @@ export class WordDocument {
                 sectPr = child;
                 continue;
             }
-            blocks.push(...parseBodyBlocks([child], parseCtx));
+            bodyChildren.push(child);
         }
-        // Stabilize body-level bookmarks by moving them into their target paragraphs
-        const stabilizedBlocks: BlockContent[] = stabilizeBodyLevelBookmarks(blocks);
+        // parseBodyBlocks stabilizes body-level bookmarks once for the whole body.
+        const stabilizedBlocks: BlockContent[] = parseBodyBlocks(bodyChildren, parseCtx);
 
         const document: WordDocument = new WordDocument(pkg, {
             attributes: root.attributes,
@@ -456,6 +504,10 @@ export class WordDocument {
         }
         // Register all fields in the document (after fields are reconstructed during parsing)
         document.registerAllFieldsInDocument();
+        bookmarkCollectionFor(document).sanitizeImported();
+        if (afterLoadHandler !== undefined) {
+            afterLoadHandler(document);
+        }
         return document;
     }
     /**
@@ -614,8 +666,6 @@ export class WordDocument {
      * @throws PackageError with code `encryption/password-required` when the document is encrypted and no password is supplied.
      * @throws PackageError with code `encryption/invalid-password` when the password is empty or incorrect.
      * @throws PackageError with code `encryption/unsupported` or `encryption/invalid-package` when the encryption is not supported or the encrypted data is damaged.
-     * @example
-     * const document = await Document.openAsync(data, 'syncfusion');
      * @public
      */
     static openAsync(data: Uint8Array | ArrayBuffer, options?: LoadOptions | string): Promise<WordDocument>;
@@ -1208,6 +1258,12 @@ export class WordDocument {
      * content-generation fields (TOC, INDEX, TOA) are preserved without change.
      *
      * @returns {void} Nothing is returned.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * document.updateDocumentFields();
+     * document.save('Output.docx');
+     * ```
      * @public
      */
     public updateDocumentFields(): void {
@@ -1842,18 +1898,21 @@ export class WordDocument {
         return password === undefined ? packageBytes : encryptDocumentBytes(packageBytes, password);
     }
     /**
-     * Encrypts the document with a password.
+     * Protects the document with a password from unauthorized access.
      *
      * Every save after this call produces a password-protected file until {@link WordDocument.removeEncryption} is called.
      * Calling this method on an already encrypted document replaces the password.
      * Do not log the password or include it in messages.
      *
-     * @param {string} password - Specifies the password to protect the document with. The password must be 1 to 255 characters long.
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * document.encryptDocument('syncfusion');
+     * document.save('Encrypted.docx');
+     * ```
+     *
+     * @param {string} password - A string used to encrypt the document. The password must be 1 to 255 characters long.
      * @returns {void}
      * @throws InvalidArgumentError when the password is not a string, is empty, or is longer than 255 characters.
-     * @example
-     * document.encryptDocument('syncfusion');
-     * const output = await document.save();
      * @public
      */
     encryptDocument(password: string): void {
@@ -1868,11 +1927,13 @@ export class WordDocument {
      * Every save after this call produces a document without a password. This method has no effect on a document that is not encrypted.
      * An encrypted document that was opened without the correct password cannot be loaded, so its encryption cannot be removed.
      *
-     * @returns {void}
-     * @example
-     * const document = await Document.openAsync(data, 'syncfusion');
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(encryptedData, 'syncfusion');
      * document.removeEncryption();
-     * const output = await document.save();
+     * document.save('Decrypted.docx');
+     * ```
+     *
+     * @returns {void}
      * @public
      */
     removeEncryption(): void {

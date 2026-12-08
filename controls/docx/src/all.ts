@@ -20,7 +20,6 @@ import './docx/features/font-table/index';
 import './docx/features/math/index';
 import './docx/features/glossary/index';
 import './docx/features/headers-footers/index';
-import './docx/features/hyperlinks/index';
 // Public images entry loads caption authoring (fields/styles) without putting
 // those optionals on the main package always-on graph.
 import './docx/features/images/public-entry';
@@ -30,6 +29,7 @@ import './docx/features/numbering/index';
 import './docx/features/ole-object/index';
 import './docx/features/properties/index';
 import './docx/features/revisions/index';
+import './docx/features/revisions/collection';
 import './docx/features/sections/index';
 import './docx/features/settings/index';
 import './docx/features/styles/index';
@@ -46,7 +46,6 @@ import { registerFieldsFeature, resetFieldsFeatureForTests } from './docx/featur
 import { registerFontTableFeature, resetFontTableFeatureForTests } from './docx/features/font-table/index';
 import { registerGlossaryFeature, resetGlossaryFeatureForTests } from './docx/features/glossary/index';
 import { registerHeadersFootersFeature, resetHeadersFootersFeatureForTests } from './docx/features/headers-footers/index';
-import { registerHyperlinksFeature, resetHyperlinksFeatureForTests } from './docx/features/hyperlinks/index';
 import { registerImagesFeature, resetImagesFeatureForTests } from './docx/features/images/index';
 import { registerMailMergeFeature, resetMailMergeFeatureForTests } from './docx/features/mail-merge/index';
 import { registerNotesFeature, resetNotesFeatureForTests } from './docx/features/notes/index';
@@ -128,7 +127,6 @@ export function clearAllFeaturesForTests(): void {
     resetHeadersFootersFeatureForTests();
     resetTablesFeatureForTests();
     resetImagesFeatureForTests();
-    resetHyperlinksFeatureForTests();
     resetBookmarksFeatureForTests();
     resetFieldsFeatureForTests();
     resetNotesFeatureForTests();
@@ -160,7 +158,6 @@ export function resetAllFeaturesForTests(): void {
     registerHeadersFootersFeature();
     registerTablesFeature();
     registerImagesFeature();
-    registerHyperlinksFeature();
     registerBookmarksFeature();
     registerFieldsFeature();
     registerNotesFeature();
@@ -178,6 +175,3 @@ export function resetAllFeaturesForTests(): void {
     registerOleObjectFeature();
 }
 export * from './index';
-// Feature barrels are already exported through `./index`. Only the relationship
-// hyperlink alias is unique to this entry (the field facade owns `Hyperlink`).
-export { Hyperlink as RelationshipHyperlink } from './docx/features/hyperlinks/index';

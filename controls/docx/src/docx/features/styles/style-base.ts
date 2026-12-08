@@ -121,6 +121,8 @@ function pushOnOff(out: OpenXmlChild[], localName: string, value: boolean | unde
  * @public
  */
 export abstract class Style implements CharacterFormatHost {
+    /** `w:pPr/w:numPr` of the style definition (list link), preserved verbatim. */
+    protected styleNumPr: OpenXmlElement | undefined;
     private readonly styleIdValue: string;
     private readonly typeValue: DocxStyleType | undefined;
     private readonly defaultValue: boolean | undefined;
@@ -566,6 +568,8 @@ export abstract class Style implements CharacterFormatHost {
 
             const pPr: OpenXmlElement = firstWmlChild(children, 'pPr');
             this.hydrateParagraphFormat(paragraphSnapshotFromPPr(pPr));
+            // The paragraph format does not model `w:numPr`; keep the style's list link so it is written back.
+            this.styleNumPr = pPr === undefined ? undefined : firstWmlChild(elementChildren(pPr), 'numPr');
 
             const opaque: OpenXmlElement[] = [];
             for (const child of children) {
@@ -716,6 +720,15 @@ export abstract class Style implements CharacterFormatHost {
             elementChildren(this.serialize()).slice()
         );
     }
+
+    /**
+     * Creates a detached, independent copy of this style (same style id, name, base/next/link
+     * references, formatting and preserved markup). The copy is not attached to any document.
+     *
+     * @returns {Style} The copy.
+     * @public
+     */
+    abstract clone(): Style;
 
     /**
      * Replace live fields from a DocxStyle shell (TableStyle mutation path).
@@ -984,7 +997,7 @@ export class ParagraphStyle extends Style implements ParagraphFormatHost {
      * @private
      */
     protected serializeParagraphProperties(out: OpenXmlChild[]): void {
-        const children: OpenXmlElement[] = this.paragraphFormatValue.buildPPrChildren();
+        const children: OpenXmlElement[] = this.paragraphFormatValue.buildPPrChildren({ numPr: this.styleNumPr });
         if (children.length > 0) {
             out.push(wmlElement('pPr', { children }));
         }
@@ -1009,6 +1022,25 @@ export class ParagraphStyle extends Style implements ParagraphFormatHost {
         const style: ParagraphStyle = new ParagraphStyle(styleId, undefined, true);
         style.seedIdentity(styleId, undefined);
         return style;
+    }
+
+    /**
+     * Creates a detached, independent copy of this style.
+     *
+     * @returns {ParagraphStyle} The copy.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let style: ParagraphStyle = document.styles.addParagraphStyle('MyStyle');
+     * let clonedStyle: ParagraphStyle = style.clone();
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): ParagraphStyle {
+        const copy: ParagraphStyle = new ParagraphStyle(this.styleId, this.isDefault, this.customStyle);
+        copy.hydrateFromDocxStyle(this.toDocxStyle());
+        return copy;
     }
 
     /**
@@ -1076,6 +1108,25 @@ export class CharacterStyle extends Style {
         const style: CharacterStyle = new CharacterStyle(styleId, undefined, true);
         style.seedIdentity(styleId, undefined);
         return style;
+    }
+
+    /**
+     * Creates a detached, independent copy of this style.
+     *
+     * @returns {CharacterStyle} The copy.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let style: CharacterStyle = document.styles.addCharacterStyle('MyCharStyle');
+     * let clonedStyle: CharacterStyle = style.clone();
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): CharacterStyle {
+        const copy: CharacterStyle = new CharacterStyle(this.styleId, this.isDefault, this.customStyle);
+        copy.hydrateFromDocxStyle(this.toDocxStyle());
+        return copy;
     }
 
     /**
@@ -1148,10 +1199,22 @@ export class OpaqueStyle extends Style {
         if (this.paragraphFormatValue === undefined) {
             return;
         }
-        const children: OpenXmlElement[] = this.paragraphFormatValue.buildPPrChildren();
+        const children: OpenXmlElement[] = this.paragraphFormatValue.buildPPrChildren({ numPr: this.styleNumPr });
         if (children.length > 0) {
             out.push(wmlElement('pPr', { children }));
         }
+    }
+
+    /**
+     * Creates a detached, independent copy of this style.
+     *
+     * @returns {OpaqueStyle} The copy.
+     * @public
+     */
+    clone(): OpaqueStyle {
+        const copy: OpaqueStyle = new OpaqueStyle(this.styleId, this.type, this.isDefault, this.customStyle);
+        copy.hydrateFromDocxStyle(this.toDocxStyle());
+        return copy;
     }
 
     /**

@@ -66,6 +66,7 @@ import { addNotesSlide } from '../../features/notes/attach-notes';
 import { removeNotesSlide } from '../../features/notes/remove-notes';
 import { NotesSlide } from '../../features/notes/notes-slide';
 import { HeadersFooters } from '../headers-footers/header-footer';
+import { SlideTransition } from '../slide-transition/slide-transition';
 
 export { hasAnimationTargets } from './animation-targets';
 
@@ -165,6 +166,10 @@ export class Slide {
      * @internal
      */
     private onMutate: (() => void) | undefined;
+    /**
+     * @internal
+     */
+    private transition: SlideTransition | undefined;
     /**
      * @internal
      */
@@ -1286,6 +1291,23 @@ export class Slide {
         const slideNumber: () => number = (): number => this.resolveFindSlideIndex() + 1;
         return new HeadersFooters(this.root, this.limits, this.partName, this.layout.getRoot(), this.onMutate,
             this.layout.notifyMutated(), 'slide', slideNumber);
+    }
+    /**
+     * Transition played when this slide appears, and how the show advances from it.
+     *
+     * @remarks
+     * Created on first access and always valid, even when the slide has no `p:transition`; the markup is
+     * created on the first write. Getter only: change the transition through its properties.
+     * Citation: `pml.xsd` `CT_SlideTransition`; `[MS-PPTX]` 2.2.1.
+     * @returns {SlideTransition} Live transition settings.
+     */
+    get slideTransition(): SlideTransition {
+        if (this.transition === undefined) {
+            this.transition = new SlideTransition((): OoxmlElement => this.root, (): void => {
+                if (this.onMutate) { this.onMutate(); }
+            });
+        }
+        return this.transition;
     }
     get charts(): Charts {
         return chartsForSlide(this);

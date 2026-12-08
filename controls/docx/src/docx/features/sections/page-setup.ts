@@ -867,6 +867,99 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
         return clone;
     }
 
+    /**
+     * The tracked section-property change (`w:sectPrChange`) kept with the unmodeled children, if any.
+     *
+     * @returns {OpenXmlElement | undefined} The change record.
+     * @private
+     */
+    sectionPropertyChange(): OpenXmlElement | undefined {
+        const all: OpenXmlElement[] = this.prefix.concat(this.suffix);
+        return all.find((element: OpenXmlElement) => element.localName === 'sectPrChange');
+    }
+
+    /**
+     * Drops the tracked section-property change record.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    clearSectionPropertyChange(): void {
+        const keep: (element: OpenXmlElement) => boolean = (element: OpenXmlElement): boolean => element.localName !== 'sectPrChange';
+        this.prefix = this.prefix.filter(keep);
+        this.suffix = this.suffix.filter(keep);
+    }
+
+    /**
+     * Restores the properties named in `present` from `previous` (the properties stored in a
+     * `w:sectPrChange`). Properties the previous record does not mention keep their current
+     * value, except the on/off flags, which are off when absent. Header and footer references
+     * always stay as they are.
+     *
+     * @param {PageSetup} previous - The previous properties, parsed.
+     * @param {ReadonlyArray<string>} present - Local names of the children the previous record holds.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    restoreFrom(previous: PageSetup, present: ReadonlyArray<string>): void {
+        const has: (name: string) => boolean = (name: string): boolean => present.indexOf(name) >= 0;
+        if (has('type')) {
+            this.breakCodeValue = previous.breakCodeValue;
+        }
+        if (has('pgSz')) {
+            this.pageSizeValue.replace(previous.pageSizeValue.width, previous.pageSizeValue.height, false);
+            this.orientationValue = previous.orientationValue;
+        }
+        if (has('pgMar')) {
+            this.marginsValue.replace(
+                previous.marginsValue.left,
+                previous.marginsValue.top,
+                previous.marginsValue.right,
+                previous.marginsValue.bottom
+            );
+            this.headerDistanceValue = previous.headerDistanceValue;
+            this.footerDistanceValue = previous.footerDistanceValue;
+            this.gutterValue = previous.gutterValue;
+        }
+        if (has('paperSrc')) {
+            this.firstPageTrayValue = previous.firstPageTrayValue;
+            this.otherPagesTrayValue = previous.otherPagesTrayValue;
+            this.paperSourcePresent = previous.paperSourcePresent;
+        }
+        if (has('pgBorders')) {
+            this.bordersValue.copyFrom(previous.bordersValue);
+        }
+        if (has('lnNumType')) {
+            this.lineNumberingPresent = previous.lineNumberingPresent;
+            this.lineNumberingDistanceFromTextValue = previous.lineNumberingDistanceFromTextValue;
+            this.lineNumberingModeValue = previous.lineNumberingModeValue;
+            this.lineNumberingStartValueValue = previous.lineNumberingStartValueValue;
+            this.lineNumberingStepValue = previous.lineNumberingStepValue;
+        }
+        if (has('pgNumType')) {
+            this.pageStartingNumberValue = previous.pageStartingNumberValue;
+            this.restartPageNumberingValue = previous.restartPageNumberingValue;
+            this.pageNumberStyleValue = previous.pageNumberStyleValue;
+            this.chapterNumberingValue = previous.chapterNumberingValue;
+            this.pageNumberingPresent = previous.pageNumberingPresent;
+        }
+        if (has('cols')) {
+            const source: ColumnCollection = previous.columnsValue;
+            this.columnsValue.replaceFromParsed({
+                equalWidth: source.equalWidth,
+                separator: source.separator,
+                spacing: source.spacing,
+                count: source.count,
+                columns: Array.from(source).map((c: Column) => ({ width: c.width, space: c.spacing }))
+            });
+        }
+        if (has('vAlign')) {
+            this.verticalAlignmentValue = previous.verticalAlignmentValue;
+        }
+        this.bidiValue = previous.bidiValue;
+        this.differentFirstPageValue = previous.differentFirstPageValue;
+    }
+
     // —— public surface ——
 
     /**

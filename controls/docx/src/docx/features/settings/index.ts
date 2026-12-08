@@ -174,21 +174,21 @@ export class SettingsPart implements FeaturePackagePart {
         this.setOnOff('evenAndOddHeaders', value);
     }
     /**
-     * `w:trackRevisions` as a boolean, or `undefined` when the element is absent.
+     * Reads the track changes setting; used by the `trackChanges` facade.
      *
      * @returns {boolean | undefined} The result.
-     * @public
+     * @private
      */
     trackRevisions(): boolean | undefined {
         const child: SettingsOnOffChild = this.findOnOff('trackRevisions');
         return child === undefined ? undefined : child.read();
     }
     /**
-     * Set or clear `w:trackRevisions`. `undefined` removes the element.
+     * Writes the track changes setting; used by the `trackChanges` facade.
      *
      * @param {boolean | undefined} value - The value.
      * @returns {void} Nothing is returned.
-     * @public
+     * @private
      */
     setTrackRevisions(value: boolean | undefined): void {
         this.setOnOff('trackRevisions', value);

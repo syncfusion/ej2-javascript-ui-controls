@@ -308,6 +308,9 @@ export class Selection {
                     text: noteContainer.value,
                     isVisible: noteModel.isVisible
                 };
+                if (noteModel.author) {
+                    updatedNote.author = noteModel.author;
+                }
                 updateCell(
                     this.parent, sheet, { rowIdx: cellIndexes[0], colIdx: cellIndexes[1], preventEvt: true,
                         cell: { notes: updatedNote, isNoteEditable:  false }});

@@ -4391,9 +4391,13 @@ export class TableCommand {
             return;
         }
         event.preventDefault();
+        const caret: DOMRect = selection.range.collapsed ? this.getCaretRect(selection.range) : null;
         this.clearSelectionState(ele);
         const targetElement: HTMLElement | null = this.getTargetCellForArrowNavigation(event, ele);
         if (targetElement) {
+            if (caret && targetElement !== ele && this.placeCaretAtX(targetElement, caret.left, event.keyCode === 40)) {
+                return;
+            }
             selection.setSelectionText(this.tableModel.getDocument(), targetElement, targetElement, 0, 0);
         }
     }
@@ -4402,20 +4406,91 @@ export class TableCommand {
      * Determines if arrow key navigation should be skipped
      */
     private shouldSkipArrowNavigation(event: KeyboardEvent, selection: NodeSelection): boolean {
-        const selText: Node = selection.range.startContainer;
-        // Skip for down arrow with text node that has BR sibling or non-TD parent
-        if (event.keyCode === 40 && selText.nodeType === 3 &&
-            ((selText.nextSibling && selText.nextSibling.nodeName === 'BR') ||
-                (selText.parentNode && !(selText.parentNode as HTMLElement).closest('td')))) {
+        const range: Range = selection.range;
+        const container: Node = range.startContainer;
+        const cell: HTMLElement = (container.nodeType === 3 ? container.parentElement as HTMLElement : container as HTMLElement).closest('td,th') as HTMLElement;
+        if (!cell || !range.collapsed) {
+            return false;
+        }
+        // A BR beside the caret's text node means the caret is not on the last (Down) / first (Up) line of the cell
+        if (container.nodeType === 3 &&
+            ((event.keyCode === 40 && container.nextSibling && container.nextSibling.nodeName === 'BR') ||
+            (event.keyCode === 38 && container.previousSibling && container.previousSibling.nodeName === 'BR'))) {
             return true;
         }
-        // Skip for up arrow with text node that has BR sibling or non-TD parent
-        if (event.keyCode === 38 && selText.nodeType === 3 &&
-            ((selText.previousSibling && selText.previousSibling.nodeName === 'BR') ||
-                (selText.parentNode && !(selText.parentNode as HTMLElement).closest('td')))) {
-            return true;
+        const caret: DOMRect = this.getCaretRect(range);
+        if (!caret) {
+            return false;
         }
-        return false;
+        // Measure against the rendered content so block margins (e.g. <p>) are not counted as extra lines
+        const contentRange: Range = cell.ownerDocument.createRange();
+        contentRange.selectNodeContents(cell);
+        const content: DOMRect = contentRange.getBoundingClientRect() as DOMRect;
+        if (!content.height) {
+            return false;
+        }
+        const lineHeight: number = Math.max(caret.height, 1);
+        if (event.keyCode === 40) {
+            return caret.bottom + lineHeight * 0.5 < content.bottom;
+        }
+        return caret.top - lineHeight * 0.5 > content.top;
+    }
+
+    /*
+     * Gets the visual rectangle of a collapsed caret
+     */
+    private getCaretRect(range: Range): DOMRect | null {
+        let rect: DOMRect = range.getClientRects()[0] as DOMRect;
+        if ((!rect || (rect.width === 0 && rect.height === 0)) && range.startContainer.nodeType === 3) {
+            const clone: Range = range.cloneRange();
+            const text: Text = range.startContainer as Text;
+            if (range.startOffset < text.length) {
+                clone.setEnd(text, range.startOffset + 1);
+            } else if (range.startOffset > 0) {
+                clone.setStart(text, range.startOffset - 1);
+            }
+            rect = clone.getClientRects()[0] as DOMRect;
+        }
+        if (!rect || rect.height === 0) {
+            const el: HTMLElement = range.startContainer.nodeType === 3 ?
+                range.startContainer.parentElement : range.startContainer as HTMLElement;
+            rect = el.getBoundingClientRect() as DOMRect;
+            return rect.height ? rect : null;
+        }
+        return rect;
+    }
+
+    /*
+     * Places the caret in the first (down) or last (up) line of the target cell at the given horizontal position
+     */
+    private placeCaretAtX(target: HTMLElement, x: number, isDown: boolean): boolean {
+        if (target.nodeType !== 1 || !/^(TD|TH)$/.test(target.nodeName)) {
+            return false;
+        }
+        const doc: Document = this.tableModel.getDocument();
+        const rect: DOMRect = target.getBoundingClientRect() as DOMRect;
+        const style: CSSStyleDeclaration = doc.defaultView.getComputedStyle(target);
+        const lineHeight: number = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2;
+        const y: number = isDown ? rect.top + (parseFloat(style.paddingTop) || 0) + lineHeight / 2 :
+            rect.bottom - (parseFloat(style.paddingBottom) || 0) - lineHeight / 2;
+        let range: Range = null;
+        if (doc.caretRangeFromPoint) {
+            range = doc.caretRangeFromPoint(x, y);
+        } else if ((doc as any).caretPositionFromPoint) { // eslint-disable-line
+            const pos: any = (doc as any).caretPositionFromPoint(x, y); // eslint-disable-line
+            if (pos) {
+                range = doc.createRange();
+                range.setStart(pos.offsetNode, pos.offset);
+            }
+        }
+        if (!range || !target.contains(range.startContainer)) {
+            return false;
+        }
+        range.collapse(true);
+        const sel: Selection = doc.defaultView.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return true;
     }
 
     /*

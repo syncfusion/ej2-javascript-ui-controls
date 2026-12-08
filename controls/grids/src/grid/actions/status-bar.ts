@@ -38,10 +38,10 @@ export class StatusBar {
 
     constructor(parent: Grid) {
         this.parent = parent;
+        if (this.parent.isDestroyed) { return; }
         this.selectionRefreshHandler = this.scheduleSelectionRefresh.bind(this);
         this.parent.on(initialEnd, this.render, this);
         this.parent.on(uiUpdate, this.onPropertyChanged, this);
-        this.parent.on(destroy, this.destroy, this);
         this.parent.on(contentReady, this.onContentReady, this);
         this.parent.on('recordsAdded', this.scheduleCountRefresh, this);
         this.parent.on('recordsDeleted', this.scheduleCountRefresh, this);
@@ -58,6 +58,7 @@ export class StatusBar {
         this.parent.on(batchAdd, this.scheduleSelectionRefresh, this);
         this.parent.on(batchCancel, this.scheduleSelectionRefresh, this);
         this.parent.on(actionComplete, this.onActionComplete, this);
+        this.parent.on(destroy, this.destroy, this);
     }
 
     private onActionComplete(args: NotifyArgs): void {
@@ -284,24 +285,24 @@ export class StatusBar {
             let labelText: string = '';
             let valueText: string = '';
             if (item.type === 'TotalRowCount') {
-                labelText = 'Total Rows: ';
+                labelText = this.parent.localeObj.getConstant('StatusBarTotalRows') + ': ';
                 valueText = this.formatPanelValue(item, item.type, this.countState.total);
             } else if (item.type === 'FilteredRowCount') {
                 const hasFilter: boolean | undefined = this.parent.filterSettings &&
                     this.parent.filterSettings.columns &&
                     this.parent.filterSettings.columns.length > 0;
                 if (hasFilter) {
-                    labelText = 'Filtered Rows: ';
+                    labelText = this.parent.localeObj.getConstant('StatusBarFilteredRows') + ': ';
                     valueText = this.formatPanelValue(item, item.type, this.countState.filtered);
                 }
             } else if (item.type === 'TotalAndFilteredRowCount') {
-                labelText = 'Filtered/Total Rows: ';
+                labelText = this.parent.localeObj.getConstant('StatusBarFilteredTotalRows') + ': ';
                 valueText = this.formatPanelValue(item, item.type, this.countState.filtered) +
                     ' of ' + this.formatPanelValue(item, item.type, this.countState.total);
             } else if (item.type === 'SelectedRowCount') {
                 const selectedRows: number[] = this.parent.getSelectedRowIndexes();
                 if (selectedRows && selectedRows.length > 0) {
-                    labelText = 'Selected Rows: ';
+                    labelText = this.parent.localeObj.getConstant('StatusBarSelectedRows') + ': ';
                     valueText = this.formatPanelValue(item, item.type, selectedRows.length);
                 }
             } else if (item.type === 'Custom') {
@@ -392,7 +393,7 @@ export class StatusBar {
                 className: 'e-statusbar-' + aggFunc.toLowerCase() + '-agg-panel'
             });
             const label: HTMLElement = this.parent.createElement('span', { className: 'e-statusbar-label' });
-            label.textContent = aggFunc + ': ';
+            label.textContent = this.parent.localeObj.getConstant('StatusBar' + aggFunc) + ': ';
             const aggregateValue: HTMLElement = this.parent.createElement('span', { className: 'e-statusbar-value' });
             aggregateValue.textContent = value;
             aggregatePanel.appendChild(label);
@@ -490,10 +491,10 @@ export class StatusBar {
      * @returns {void}
      * @hidden
      */
-    public destroy(): void {
+    public removeEventListener(): void {
+        if (this.parent.isDestroyed) { return; }
         this.parent.off(initialEnd, this.render);
         this.parent.off(uiUpdate, this.onPropertyChanged);
-        this.parent.off(destroy, this.destroy);
         this.parent.off(contentReady, this.onContentReady);
         this.parent.off('recordsAdded', this.scheduleCountRefresh);
         this.parent.off('recordsDeleted', this.scheduleCountRefresh);
@@ -510,6 +511,16 @@ export class StatusBar {
         this.parent.off(batchAdd, this.scheduleSelectionRefresh);
         this.parent.off(batchCancel, this.scheduleSelectionRefresh);
         this.parent.off(actionComplete, this.onActionComplete);
+        this.parent.off(destroy, this.destroy);
         this.removePanel();
+    }
+
+    /**
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public destroy(): void{
+        this.removeEventListener();
     }
 }

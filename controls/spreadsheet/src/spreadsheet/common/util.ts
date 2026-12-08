@@ -1577,7 +1577,7 @@ export function updateAction(
         if (isRedo === false) {
             spreadsheet.notify(
                 initiateFilterUI, { predicates: eventArgs.previousPredicates, range: eventArgs.range, sIdx: eventArgs.sheetIndex, promise:
-                    promise, isInternal: true });
+                    promise, isInternal: true, useFilterRange: eventArgs.useFilterRange, allowHeaderFilter: eventArgs.allowHeaderFilter });
         } else {
             spreadsheet.notify(
                 initiateFilterUI, { predicates: eventArgs.predicates, range: eventArgs.range, sIdx: eventArgs.sheetIndex, promise: promise,

@@ -1146,8 +1146,8 @@ export class Selection {
             const startPosition: TextPosition = new TextPosition(this.owner);
             startPosition.setPositionParagraph(fieldStart.line, offset);
             const isBookmark: boolean = fieldStart.nextNode instanceof BookmarkElementBox;
-            if (isBookmark && !formFillingMode && (fieldStart.nextElement as BookmarkElementBox).reference) {
-                fieldEnd = (fieldStart.nextElement as BookmarkElementBox).reference;
+            if (isBookmark && !formFillingMode && (fieldStart.nextNode as BookmarkElementBox).reference) {
+                fieldEnd = (fieldStart.nextNode as BookmarkElementBox).reference;
             }
             const endoffset: number = fieldEnd.line.getOffset(fieldEnd, formFillingMode ? 0 : 1);
             const endPosition: TextPosition = new TextPosition(this.owner);
@@ -2400,7 +2400,9 @@ export class Selection {
         if (isNullOrUndefined(this.start)) {
             return;
         }
+        const previousOffset: number = this.end.offset;
         this.end.moveToLineStartInternal(this, true);
+        this.end.moveAfterLeadingEditRangeStart(previousOffset);
         this.upDownSelectionLength = this.end.location.x;
         // To select Paragraph mark similar to MS WORD
         if (this.start.paragraph === this.end.paragraph && this.start.offset === this.start.currentWidget.getEndOffset()
@@ -3796,7 +3798,10 @@ export class Selection {
         if (isForward) {
             this.end.moveForward();
         } else {
+            const previousOffset: number = this.end.offset;
             this.end.moveBackward();
+            this.end.moveAfterEditRangeStartInSameParagraph(this.start, previousOffset);
+            this.end.moveAfterLeadingEditRangeStart(previousOffset);
         }
         this.upDownSelectionLength = this.end.location.x;
         this.fireSelectionChanged(true);

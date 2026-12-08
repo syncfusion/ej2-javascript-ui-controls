@@ -463,7 +463,7 @@ export class YearEvent extends TimelineEvent {
         const start: Date = eventObj[this.fields.startTime] as Date;
         const end: Date = eventObj[this.fields.endTime] as Date;
         if (explicit !== 'Exact' || this.parent.eventBase.getEventPlacement() !== 'Exact' ||
-            eventObj[this.fields.isAllDay] || start.getTime() >= end.getTime()) {
+            (eventObj[this.fields.isAllDay] && !this.isResource) || start.getTime() >= end.getTime()) {
             return null;
         }
         const cellWidth: number = this.cellWidth;

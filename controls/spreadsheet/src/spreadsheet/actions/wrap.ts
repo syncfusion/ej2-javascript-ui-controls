@@ -277,7 +277,7 @@ export class WrapText {
                     args.colIdx = i;
                     args.ele = this.parent.getCell(args.rowIdx, i);
                     this.updateWrapCell(args);
-                    if (args.ele.style.lineHeight) {
+                    if (args.ele && args.ele.style.lineHeight) {
                         args.ele.style.lineHeight = '';
                     }
                 }

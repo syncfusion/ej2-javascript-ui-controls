@@ -1,0 +1,123 @@
+/**
+ * Slide transition enumerations.
+ *
+ * @packageDocumentation
+ */
+/**
+ * Visual effect played when a slide appears. `None` means no transition effect.
+ */
+export enum TransitionEffect {
+    None,
+    Blinds,
+    Checkerboard,
+    Circle,
+    Comb,
+    Cover,
+    Cut,
+    Diamond,
+    Dissolve,
+    FadeAway,
+    Newsflash,
+    Plus,
+    Push,
+    Random,
+    RandomBars,
+    Split,
+    Strips,
+    Wedge,
+    Wheel,
+    Wipe,
+    Zoom,
+    Vortex,
+    Switch,
+    Flip,
+    Ripple,
+    Honeycomb,
+    Cube,
+    Box,
+    Rotate,
+    Orbit,
+    Doors,
+    Window,
+    FerrisWheel,
+    Gallery,
+    Conveyor,
+    Pan,
+    GlitterDiamond,
+    GlitterHexagon,
+    Warp,
+    FlyThrough,
+    Flashbulb,
+    Shred,
+    Reveal,
+    FallOver,
+    Drape,
+    Curtains,
+    Wind,
+    Prestige,
+    Fracture,
+    Crush,
+    PeelOff,
+    PageCurlSingle,
+    PageCurlDouble,
+    Origami,
+    Airplane,
+    Morph,
+    Uncover
+}
+
+/**
+ * Direction or variant of a {@link TransitionEffect}. `None` means the option is not set.
+ */
+export enum TransitionEffectOption {
+    None,
+    Left,
+    Right,
+    Up,
+    Down,
+    LeftDown,
+    LeftUp,
+    RightDown,
+    RightUp,
+    In,
+    Out,
+    Horizontal,
+    Vertical,
+    ByObject,
+    ByWord,
+    ByChar,
+    StripsIn,
+    StripsOut,
+    RectangleIn,
+    RectangleOut,
+    SmoothLeft,
+    SmoothRight,
+    BlackLeft,
+    BlackRight,
+    InBounce,
+    OutBounce,
+    Center,
+    HorizontalOut,
+    HorizontalIn,
+    VerticalOut,
+    VerticalIn,
+    Across,
+    ThroughBlack,
+    Smoothly,
+    Spoke1,
+    Spokes2,
+    Spokes3,
+    Spokes4,
+    Spokes8,
+    Reverse1Spoke
+}
+
+/**
+ * Playback speed of a transition. `None` means the speed attribute is not set.
+ */
+export enum TransitionSpeed {
+    None,
+    Slow,
+    Medium,
+    Fast
+}

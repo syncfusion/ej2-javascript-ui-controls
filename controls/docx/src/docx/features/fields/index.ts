@@ -1,22 +1,26 @@
 import { CharacterFormat } from '../document/character-format';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
-import { WordDocument } from '../document/document';
+import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
+import { WordDocument, FeaturePartState } from '../document/document';
 import { FeatureInline } from '../document/feature-inline';
 import { FeatureRunLeaf } from '../document/feature-run-leaf';
 import { parseOnOff } from '../document/on-off';
 import { Paragraph, setParagraphItemsPostProcessor } from '../document/paragraph';
 import {
     ParagraphItem,
-    FeatureInlineParagraphItem,
     FeatureRunParagraphItem,
     TextRange,
     serializeTextRange
 } from '../document/text-range';
-import { elementChildren, isWml, isWmlNamespace, textContent, wValAttribute, wmlAttr, wmlElement, xmlSpaceIsPreserve, xmlSpacePreserve } from '../document/wml';
-import { featureId, registerFeature, registerFeatureInlineHandler, registerFeatureRunLeafHandler, visitParagraphsInDocumentOrder } from '../../core/registry/index';
+import { elementChildren, isWml, isWmlNamespace, WML, textContent, wValAttribute, wmlAttr, wmlElement, xmlSpaceIsPreserve, xmlSpacePreserve } from '../document/wml';
+import { featureId, isFeatureRegistered, registerFeature, registerFeatureInlineHandler, registerFeatureMaterializeHandler, registerFeatureMultiPartHandler, registerFeatureRunLeafHandler, usedMainDocumentRelationshipIds, visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { partName, relationshipsForPart } from '../../core/opc/index';
+import { allocateRelationshipId, relationshipsWith, TargetMode, OpcRelationship, RelationshipId, Relationships } from '../../core/opc/relationships';
+import { withPartRelationships, OpcPackage } from '../../core/opc/package';
+import { FeatureMultiPackagePart } from '../document/feature-multi-package-part';
+import { FeatureMultiPartLoadContext } from '../../core/registry/multi-part-handlers';
 import {
     FieldMark as ParagraphFieldMark,
     FieldMarkType as ParagraphFieldMarkType,
@@ -58,10 +62,10 @@ export {
 } from './paragraph-field';
 export { FormField } from './paragraph-field';
 import { Picture } from '../images/index';
-import { hyperlinksFor, HyperlinksCatalog } from '../hyperlinks/index';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { PartName } from '../../core/opc/part-name';
 const FIELDS: FeatureId = featureId('fields');
+const HYPERLINKS: FeatureId = featureId('hyperlinks');
 const SUPPORTED_FIELD_TYPES: ReadonlyMap<string, FieldType> = new Map([
     [FieldType.Page, FieldType.Page],
     [FieldType.NumPages, FieldType.NumPages],
@@ -216,7 +220,7 @@ type SimpleFieldInlineItem = {
  *
  * @private
  */
-class SimpleField implements FeatureInline {
+class SimpleField extends ParagraphItem implements FeatureInline {
     private readonly runOwner: SimpleFieldRunOwner;
     private readonly extras: OpenXmlElement[];
     private readonly items: SimpleFieldInlineItem[];
@@ -240,6 +244,7 @@ class SimpleField implements FeatureInline {
         fldLock: boolean | undefined,
         dirty: boolean | undefined
     ) {
+        super();
         this.runOwner = runOwner;
         this.extras = extras;
         this.items = items;
@@ -277,6 +282,22 @@ class SimpleField implements FeatureInline {
      */
     releaseContent(): void {
         this.runOwner.detachRuns();
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onDetached(): void {
+        this.releaseContent();
+    }
+    /**
+     * Creates a detached copy by re-parsing the serialized element.
+     *
+     * @returns {SimpleField} The copy.
+     * @private
+     */
+    clone(): SimpleField {
+        return parseSimpleField(this.toOpenXml());
     }
     toOpenXml(): OpenXmlElement {
         const attributes: OpenXmlAttribute[] = [wmlAttr('instr', this.instructionValue)];
@@ -666,19 +687,137 @@ export class LegacyMergeField extends LegacyField {
     }
 }
 /**
- * Hyperlink facade over either a HYPERLINK field or a picture DrawingML link.
+ * @private
+ * Transitional hyperlink relationship (ECMA-376-4 §9.2.1). */
+export const HYPERLINK_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
+/**
+ * @private
+ * Strict hyperlink relationship. */
+const STRICT_HYPERLINK_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink';
+const HYPERLINK_RELATIONSHIP_TYPES: string[] = [
+    HYPERLINK_RELATIONSHIP_TYPE,
+    STRICT_HYPERLINK_RELATIONSHIP_TYPE
+];
+const R_NS: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+type HyperlinkInlineItem = {
+    readonly type: 'textRange';
+    readonly run: TextRange;
+} | {
+    readonly type: 'opaque';
+    readonly xml: OpenXmlElement;
+};
+interface HyperlinkRelationshipEntry {
+    readonly relationshipId: RelationshipId;
+    readonly target: string;
+    readonly relationshipType: string;
+    pendingRelationship: OpcRelationship | undefined;
+}
+class HyperlinkRunOwner {
+    private runs: TextRange[] = [];
+    assertAttachedItem(target: ParagraphItem): void {
+        if (!(target instanceof TextRange) || this.runs.indexOf(target) < 0) {
+            throw new DetachedObjectError('This run is no longer in its hyperlink');
+        }
+    }
+    appendRun(): TextRange {
+        const run: TextRange = new TextRange(this);
+        this.runs = [...this.runs, run];
+        return run;
+    }
+    listRuns(): ReadonlyArray<TextRange> {
+        return this.runs;
+    }
+    detachRuns(): void {
+        for (const run of this.runs) {
+            run.detach();
+        }
+        this.runs = [];
+    }
+    hydrateRuns(runs: TextRange[]): void {
+        this.runs = runs;
+        for (const run of runs) {
+            run.attach(this);
+        }
+    }
+}
+function relIdAttribute(el: OpenXmlElement): string | undefined {
+    let ts330: any;
+    return ((ts330 = el.attributes.find((a: OpenXmlAttribute) => a.namespaceUri === R_NS && a.localName === 'id')), ts330 == null ? undefined : ts330.value);
+}
+function wmlAttributeByNamespace(el: OpenXmlElement, localName: string): string | undefined {
+    let ts331: any;
+    return ((ts331 = el.attributes.find((a: OpenXmlAttribute) => a.localName === localName && (a.namespaceUri === WML || a.namespaceUri === ''))), ts331 == null ? undefined : ts331.value);
+}
+function mergePendingRelationships(
+    existing: ReturnType<typeof relationshipsForPart>,
+    add: ReadonlyArray<OpcRelationship>
+): ReturnType<typeof relationshipsWith> {
+    if (add.length === 0) {
+        return existing;
+    }
+    const used: Set<RelationshipId> = new Set(existing.items.map((item: OpcRelationship) => item.id));
+    const next: OpcRelationship[] = [...existing.items];
+    for (const rel of add) {
+        let id: RelationshipId = rel.id;
+        while (used.has(id)) {
+            id = allocateRelationshipId(used);
+        }
+        used.add(id);
+        next.push({ ...rel, id });
+    }
+    return relationshipsWith(next, existing.opaque);
+}
+interface HyperlinkInlineInit {
+    readonly runOwner: HyperlinkRunOwner;
+    readonly items: HyperlinkInlineItem[];
+    readonly relationshipId: string | undefined;
+    readonly anchor: string | undefined;
+    readonly tooltip: string | undefined;
+    readonly docLocation: string | undefined;
+    readonly tgtFrame: string | undefined;
+    readonly history: boolean | undefined;
+}
+/**
+ * Represents a hyperlink in a paragraph.
  *
- * Distinct from the `w:hyperlink` inline model in `features/hyperlinks`.
- * The all-in entry exports this type as {@link Hyperlink}; the inline
- * relationship hyperlink is available from `@syncfusion/ej2-docx/hyperlinks`.
+ * A hyperlink is backed by a `HYPERLINK` field, by a picture with a DrawingML link, or by a
+ * `w:hyperlink` element loaded from a document. The display runs of an element-backed hyperlink
+ * are available through {@link Hyperlink.runs}.
  *
  * @public
  */
-export class Hyperlink {
+export class Hyperlink extends ParagraphItem implements FeatureInline {
     private readonly fieldValue: Field | LegacyField | undefined;
     private readonly pictureValue: Picture | undefined;
     private pictureTypeValue: HyperlinkType;
     private pictureUriValue: string;
+    private readonly runOwner: HyperlinkRunOwner | undefined;
+    private readonly inlineItems: HyperlinkInlineItem[];
+    private relationshipIdValue: string | undefined;
+    /**
+     * Gets the anchor (bookmark name or location) within the hyperlink target of a `w:hyperlink` element.
+     *
+     * @public
+     */
+    readonly anchor: string | undefined;
+    /**
+     * Gets the tooltip text displayed when the pointer rests on a `w:hyperlink` element.
+     *
+     * @public
+     */
+    readonly tooltip: string | undefined;
+    /**
+     * @private
+     * Location in target document (`w:docLocation`); preserved. */
+    readonly docLocation: string | undefined;
+    /**
+     * @private
+     * Target frame (`w:tgtFrame`); preserved. */
+    readonly tgtFrame: string | undefined;
+    /**
+     * @private
+     * Whether the target is added to browser history (`w:history`). */
+    readonly history: boolean | undefined;
     /**
      * @private
      */
@@ -687,23 +826,153 @@ export class Hyperlink {
      * @private
      */
     constructor(picture: Picture, uri: string, type: HyperlinkType);
-    constructor(fieldOrPicture: Field | LegacyField | Picture, uri?: string, type?: HyperlinkType) {
-        if (fieldOrPicture instanceof Picture) {
-            this.fieldValue = undefined;
-            this.pictureValue = fieldOrPicture;
+    /**
+     * @private
+     */
+    constructor(inline: HyperlinkInlineInit);
+    constructor(source: Field | LegacyField | Picture | HyperlinkInlineInit, uri?: string, type?: HyperlinkType) {
+        super();
+        this.fieldValue = undefined;
+        this.pictureValue = undefined;
+        this.pictureUriValue = '';
+        this.pictureTypeValue = HyperlinkType.WebLink;
+        this.runOwner = undefined;
+        this.inlineItems = [];
+        if (source instanceof Picture) {
+            this.pictureValue = source;
             this.pictureUriValue = uri != null ? uri : '';
             this.pictureTypeValue = type != null ? type : HyperlinkType.WebLink;
         }
+        else if (source instanceof Field || source instanceof LegacyField) {
+            this.fieldValue = source;
+        }
         else {
-            this.fieldValue = fieldOrPicture;
-            this.pictureValue = undefined;
-            this.pictureUriValue = '';
-            this.pictureTypeValue = HyperlinkType.WebLink;
+            this.runOwner = source.runOwner;
+            this.inlineItems = source.items;
+            this.relationshipIdValue = source.relationshipId;
+            this.anchor = source.anchor;
+            this.tooltip = source.tooltip;
+            this.docLocation = source.docLocation;
+            this.tgtFrame = source.tgtFrame;
+            this.history = source.history;
         }
     }
     /**
      * Underlying field when this hyperlink is field-backed.
      */
+    /**
+     * Creates a detached copy of this hyperlink.
+     *
+     * @returns {Hyperlink} The copy.
+     * @private
+     */
+    clone(): Hyperlink {
+        if (this.runOwner !== undefined) {
+            const owner: HyperlinkRunOwner = new HyperlinkRunOwner();
+            const runs: TextRange[] = [];
+            const items: HyperlinkInlineItem[] = this.inlineItems.map((item: HyperlinkInlineItem): HyperlinkInlineItem => {
+                if (item.type === 'textRange') {
+                    const run: TextRange = item.run.clone();
+                    runs.push(run);
+                    return { type: 'textRange', run };
+                }
+                return item;
+            });
+            owner.hydrateRuns(runs);
+            return new Hyperlink({
+                runOwner: owner,
+                items,
+                relationshipId: this.relationshipIdValue,
+                anchor: this.anchor,
+                tooltip: this.tooltip,
+                docLocation: this.docLocation,
+                tgtFrame: this.tgtFrame,
+                history: this.history
+            });
+        }
+        if (this.pictureValue !== undefined) {
+            return new Hyperlink(this.pictureValue.clone(), this.pictureUriValue, this.pictureTypeValue);
+        }
+        const field: Field | LegacyField | undefined = this.fieldValue;
+        if (field instanceof Field) {
+            return new Hyperlink(field.clone());
+        }
+        throw new DocxError('content/invalid-field', 'A legacy field backed hyperlink cannot be cloned');
+    }
+    /**
+     * Gets the visible text runs inside a `w:hyperlink` element, in document order.
+     *
+     * @public
+     */
+    get runs(): ReadonlyArray<TextRange> {
+        return this.runOwner === undefined ? [] : this.runOwner.listRuns();
+    }
+    /**
+     * @private
+     * External relationship id (`r:id`) when present. */
+    get relationshipId(): string | undefined {
+        return this.relationshipIdValue;
+    }
+    /**
+     * @param {string} relationshipId - The relationship id.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    resolveRelationshipId(relationshipId: string): void {
+        this.relationshipIdValue = relationshipId;
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    releaseContent(): void {
+        if (this.runOwner !== undefined) {
+            this.runOwner.detachRuns();
+        }
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onDetached(): void {
+        this.releaseContent();
+    }
+    /**
+     * @returns {OpenXmlElement} The `w:hyperlink` element.
+     * @private
+     */
+    toOpenXml(): OpenXmlElement {
+        const attributes: OpenXmlAttribute[] = [];
+        if (this.tgtFrame !== undefined) {
+            attributes.push(wmlAttr('tgtFrame', this.tgtFrame));
+        }
+        if (this.tooltip !== undefined) {
+            attributes.push(wmlAttr('tooltip', this.tooltip));
+        }
+        if (this.docLocation !== undefined) {
+            attributes.push(wmlAttr('docLocation', this.docLocation));
+        }
+        if (this.history !== undefined) {
+            attributes.push(wmlAttr('history', this.history ? '1' : '0'));
+        }
+        if (this.anchor !== undefined) {
+            attributes.push(wmlAttr('anchor', this.anchor));
+        }
+        if (this.relationshipIdValue !== undefined) {
+            attributes.push({
+                namespaceUri: R_NS,
+                localName: 'id',
+                prefix: 'r',
+                value: this.relationshipIdValue
+            });
+        }
+        // Children come from `inlineItems` only (document order); opaque non-run children are stored once there.
+        const children: OpenXmlElement[] = [];
+        for (const item of this.inlineItems) {
+            children.push(item.type === 'textRange' ? serializeTextRange(item.run) : item.xml);
+        }
+        return wmlElement('hyperlink', { attributes, children });
+    }
     get field(): Field | LegacyField | undefined {
         return this.fieldValue;
     }
@@ -775,6 +1044,9 @@ export class Hyperlink {
         }
     }
     get textToDisplay(): string {
+        if (this.runOwner !== undefined) {
+            return concatenateRunText(this.runOwner.listRuns());
+        }
         if (this.fieldValue === undefined) {
             return '';
         }
@@ -1332,6 +1604,400 @@ function pairComplexField(flat: ReadonlyArray<FlatFieldItem>, beginIndex: number
     }
     return new ComplexField(instruction, resultRuns, markerValues, instructionTexts);
 }
+/**
+ * Hyperlink relationships on the Main Document part.
+ *
+ * @private
+ * Catalog of hyperlink relationships; not part of the stable public surface.
+ * @private
+ */
+export class HyperlinksCatalog implements FeatureMultiPackagePart {
+    private readonly byRelationshipId: Map<string, HyperlinkRelationshipEntry>;
+    private readonly pendingRemovals: string[];
+    private readonly pendingExternal: Map<Hyperlink, {
+        readonly target: string;
+        readonly relationshipType: string;
+    }>;
+    private dirty: boolean;
+    /**
+     * @param {Map<string, HyperlinkRelationshipEntry>} byRelationshipId - The by relationship id.
+     * @param {boolean} dirty - The dirty.
+     * @private
+     */
+    constructor(byRelationshipId: Map<string, HyperlinkRelationshipEntry>, dirty: boolean) {
+        this.byRelationshipId = byRelationshipId;
+        this.pendingRemovals = [];
+        this.pendingExternal = new Map();
+        this.dirty = dirty;
+    }
+    /**
+     * @param {string} relationshipId - The relationship id.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    removeEntry(relationshipId: string): void {
+        if (!this.byRelationshipId.has(relationshipId)) {
+            return;
+        }
+        this.byRelationshipId.delete(relationshipId);
+        this.pendingRemovals.push(relationshipId);
+        this.dirty = true;
+    }
+    /**
+     * @returns {boolean} The result.
+     * @private
+     */
+    isDirty(): boolean {
+        return (this.dirty ||
+            this.pendingRemovals.length > 0 ||
+            this.pendingExternal.size > 0 ||
+            [...this.byRelationshipId.values()].some((e: HyperlinkRelationshipEntry) => e.pendingRelationship !== undefined));
+    }
+    /**
+     * @param {OpcPackage} pkg - The pkg.
+     * @param {ReturnType<*>} mainPartName - The main part name.
+     * @returns {OpcPackage} The result.
+     * @private
+     */
+    applyToPackage(pkg: OpcPackage, mainPartName: ReturnType<typeof partName>): OpcPackage {
+        let next: OpcPackage = pkg;
+        const pending: OpcRelationship[] = [...this.byRelationshipId.values()]
+            .map((entry: HyperlinkRelationshipEntry) => entry.pendingRelationship)
+            .filter((rel: OpcRelationship): rel is OpcRelationship => rel !== undefined);
+        if (pending.length > 0) {
+            const existing: Relationships = relationshipsForPart(next, mainPartName);
+            const merged: Relationships = mergePendingRelationships(existing, pending);
+            for (const entry of this.byRelationshipId.values()) {
+                entry.pendingRelationship = undefined;
+            }
+            next = withPartRelationships(next, mainPartName, merged);
+        }
+        for (const relationshipId of this.pendingRemovals) {
+            next = withFilteredPartRelationshipsLocal(next, mainPartName, (rel: OpcRelationship) => rel.id !== relationshipId);
+        }
+        this.pendingRemovals.length = 0;
+        this.dirty = false;
+        return next;
+    }
+    /**
+     * @returns {ReadonlyArray<string>} The result.
+     * @private
+     */
+    relationshipIds(): ReadonlyArray<string> {
+        return [...this.byRelationshipId.keys()];
+    }
+    /**
+     * @returns {ReadonlyArray<string>} The result.
+     * @private
+     */
+    pendingRelationshipIds(): ReadonlyArray<string> {
+        return [...this.byRelationshipId.keys()];
+    }
+    /**
+     * @param {string} relationshipId - The relationship id.
+     * @returns {string | undefined} The result.
+     * @private
+     */
+    targetForRelationship(relationshipId: string): string | undefined {
+        let ts332: any;
+        return ((ts332 = this.byRelationshipId.get(relationshipId)), ts332 == null ? undefined : ts332.target);
+    }
+    /**
+     * @param {string} relationshipId - The relationship id.
+     * @returns {string | undefined} The relationship type, when known.
+     * @private
+     */
+    relationshipTypeFor(relationshipId: string): string | undefined {
+        const entry: HyperlinkRelationshipEntry | undefined = this.byRelationshipId.get(relationshipId);
+        return entry === undefined ? undefined : entry.relationshipType;
+    }
+    /**
+     * @param {Hyperlink} hyperlink - The hyperlink.
+     * @param {string} target - The target.
+     * @param {string} relationshipType - The relationship type.
+     * @returns {void} Nothing is returned.
+     * @private
+     * Register an external hyperlink before relationship allocation.
+     */
+    registerPendingExternal(hyperlink: Hyperlink, target: string, relationshipType: string = HYPERLINK_RELATIONSHIP_TYPE): void {
+        this.pendingExternal.set(hyperlink, { target, relationshipType });
+        this.dirty = true;
+    }
+    /**
+     * @param {Hyperlink} hyperlink - The hyperlink.
+     * @returns {string | undefined} The result.
+     * @private
+     */
+    pendingTargetFor(hyperlink: Hyperlink): string | undefined {
+        let ts333: any;
+        return ((ts333 = this.pendingExternal.get(hyperlink)), ts333 == null ? undefined : ts333.target);
+    }
+    /**
+     * @param {WordDocument} document - The document.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    materializePending(document: WordDocument): void {
+        if (this.pendingExternal.size === 0) {
+            return;
+        }
+        visitParagraphsInDocumentOrder(document, (paragraph: Paragraph) => {
+            for (const hyperlink of hyperlinksInParagraph(paragraph)) {
+                if (hyperlink.relationshipId !== undefined) {
+                    continue;
+                }
+                const pending: { readonly target: string; readonly relationshipType: string; } = this.pendingExternal.get(hyperlink);
+                if (pending === undefined) {
+                    continue;
+                }
+                const relationshipId: string = this.allocateExternalTarget(
+                    pending.target,
+                    usedRelationshipIds(document, this),
+                    pending.relationshipType
+                );
+                hyperlink.resolveRelationshipId(relationshipId);
+                this.pendingExternal.delete(hyperlink);
+            }
+        });
+    }
+    /**
+     * @param {string} target - The target.
+     * @param {ReadonlySet<string>} usedRelIds - The used rel ids.
+     * @param {string} relationshipType - The relationship type.
+     * @returns {string} The result.
+     * @private
+     */
+    allocateExternalTarget(
+        target: string,
+        usedRelIds: ReadonlySet<string>,
+        relationshipType: string = HYPERLINK_RELATIONSHIP_TYPE
+    ): string {
+        let relId: RelationshipId = allocateRelationshipId(usedRelIds);
+        while (this.byRelationshipId.has(relId)) {
+            relId = allocateRelationshipId(new Set([...usedRelIds, relId]));
+        }
+        const pending: OpcRelationship = {
+            id: relId,
+            type: relationshipType,
+            target,
+            targetMode: TargetMode.External,
+            extraAttributes: [],
+            children: []
+        };
+        this.byRelationshipId.set(relId, {
+            relationshipId: relId,
+            target,
+            relationshipType,
+            pendingRelationship: pending
+        });
+        this.dirty = true;
+        return relId;
+    }
+}
+function parseHyperlink(element: OpenXmlElement): Hyperlink | undefined {
+    if (!isWml(element, 'hyperlink')) {
+        return undefined;
+    }
+    const runOwner: HyperlinkRunOwner = new HyperlinkRunOwner();
+    const items: HyperlinkInlineItem[] = [];
+    const parsedRuns: TextRange[] = [];
+    for (const child of elementChildren(element)) {
+        if (isWml(child, 'r')) {
+            const run: TextRange = TextRange.fromXml(child, runOwner);
+            parsedRuns.push(run);
+            items.push({ type: 'textRange', run });
+            continue;
+        }
+        // Non-run children stay opaque and keep order among runs via `items`.
+        items.push({ type: 'opaque', xml: child });
+    }
+    runOwner.hydrateRuns(parsedRuns);
+    if (items.every((item: HyperlinkInlineItem) => item.type === 'opaque')) {
+        return undefined;
+    }
+    return new Hyperlink({
+        runOwner,
+        items,
+        relationshipId: relIdAttribute(element),
+        anchor: wmlAttributeByNamespace(element, 'anchor'),
+        tooltip: wmlAttributeByNamespace(element, 'tooltip'),
+        docLocation: wmlAttributeByNamespace(element, 'docLocation'),
+        tgtFrame: wmlAttributeByNamespace(element, 'tgtFrame'),
+        history: parseOnOffAttribute(wmlAttributeByNamespace(element, 'history'))
+    });
+}
+function loadCatalog(pkg: OpcPackage, mainPartName: ReturnType<typeof partName>): HyperlinksCatalog {
+    const rels: Relationships = relationshipsForPart(pkg, mainPartName);
+    const byRelationshipId: Map<string, HyperlinkRelationshipEntry> = new Map<string, HyperlinkRelationshipEntry>();
+    for (const rel of rels.items) {
+        if (HYPERLINK_RELATIONSHIP_TYPES.indexOf(rel.type as (typeof HYPERLINK_RELATIONSHIP_TYPES)[number]) === -1) {
+            continue;
+        }
+        byRelationshipId.set(rel.id, {
+            relationshipId: rel.id,
+            target: rel.target,
+            relationshipType: rel.type,
+            pendingRelationship: undefined
+        });
+    }
+    return new HyperlinksCatalog(byRelationshipId, false);
+}
+function usedRelationshipIds(document: WordDocument, catalog: HyperlinksCatalog): Set<string> {
+    const main: PartName = partName('/word/document.xml');
+    const used: Set<string> = new Set<string>();
+    for (const rel of relationshipsForPart(document.opcPackage(), main).items) {
+        used.add(rel.id);
+    }
+    for (const id of catalog.relationshipIds()) {
+        used.add(id);
+    }
+    return used;
+}
+function withFilteredPartRelationshipsLocal(
+    pkg: OpcPackage,
+    source: ReturnType<typeof partName>,
+    keep: (rel: OpcRelationship) => boolean
+): OpcPackage {
+    const existing: Relationships = relationshipsForPart(pkg, source);
+    const kept: OpcRelationship[] = existing.items.filter(keep);
+    if (kept.length === existing.items.length) {
+        return pkg;
+    }
+    return withPartRelationships(pkg, source, relationshipsWith(kept, existing.opaque));
+}
+/**
+ * Hyperlink catalog for a document.
+ *
+ * On a loaded package this is the catalog built from Main Document relationships.
+ * On a newly authored document there are no relationships yet, so this function
+ * attaches an empty catalog on first use and {@link WordDocument.saveSync | saveSync}
+ * materializes pending relationships into the package.
+ *
+ * @param {WordDocument} document - The document.
+ * @returns {HyperlinksCatalog} The result.
+ * @throws DocxError `feature/not-registered` when the module was not registered.
+ * @private
+ */
+export function hyperlinksFor(document: WordDocument): HyperlinksCatalog {
+    const part: FeaturePartState = document.featurePart(HYPERLINKS);
+    if (part instanceof HyperlinksCatalog) {
+        return part;
+    }
+    if (part !== undefined) {
+        throw new DocxError('feature/not-registered', 'Hyperlinks feature state was replaced with an unexpected part type');
+    }
+    if (!isFeatureRegistered(HYPERLINKS)) {
+        throw new DocxError('feature/not-registered', 'Hyperlinks feature is not registered; call registerHyperlinksFeature() before use');
+    }
+    const created: HyperlinksCatalog = new HyperlinksCatalog(new Map<string, HyperlinkRelationshipEntry>(), false);
+    document.setFeaturePart(HYPERLINKS, created);
+    return created;
+}
+/**
+ * Hyperlinks in a paragraph, in document order.
+ *
+ * @param {Paragraph} paragraph - The paragraph.
+ * @returns {ReadonlyArray<Hyperlink>} The result.
+ * @private
+ */
+export function hyperlinksInParagraph(paragraph: Paragraph): ReadonlyArray<Hyperlink> {
+    const found: Hyperlink[] = [];
+    for (const inline of paragraph.items) {
+        if (isHyperlinkInline(inline)) {
+            found.push(inline);
+        }
+    }
+    return found;
+}
+/**
+ * Re-points hyperlinks of paragraphs imported from `source` at new relationships in `destination`,
+ * so their `r:id` never refers to an unrelated destination relationship.
+ *
+ * @param {WordDocument} source - The document the paragraphs came from.
+ * @param {WordDocument} destination - The document that now holds the paragraphs.
+ * @param {ReadonlyArray<Paragraph>} paragraphs - The imported paragraphs.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function remapImportedHyperlinks(source: WordDocument, destination: WordDocument, paragraphs: ReadonlyArray<Paragraph>): void {
+    if (!isFeatureRegistered(HYPERLINKS)) {
+        return;
+    }
+    const sourceCatalog: HyperlinksCatalog = hyperlinksFor(source);
+    const destCatalog: HyperlinksCatalog = hyperlinksFor(destination);
+    const mapped: Map<string, string> = new Map<string, string>();
+    for (const paragraph of paragraphs) {
+        for (const hyperlink of hyperlinksInParagraph(paragraph)) {
+            const oldId: string | undefined = hyperlink.relationshipId;
+            if (oldId === undefined) {
+                continue;
+            }
+            let newId: string | undefined = mapped.get(oldId);
+            if (newId === undefined) {
+                const target: string | undefined = sourceCatalog.targetForRelationship(oldId);
+                if (target === undefined) {
+                    continue;
+                }
+                const used: Set<string> = usedMainDocumentRelationshipIds(destination);
+                for (const id of destCatalog.relationshipIds()) {
+                    used.add(id);
+                }
+                newId = destCatalog.allocateExternalTarget(target, used, sourceCatalog.relationshipTypeFor(oldId));
+                mapped.set(oldId, newId);
+            }
+            hyperlink.resolveRelationshipId(newId);
+        }
+    }
+}
+/**
+ * Resolved external URL (MVP “url”) for a hyperlink, when present.
+ *
+ * Looks up the Main Document hyperlink relationship `Target` for
+ * {@link Hyperlink.relationshipId}, or the pending external target registered for a
+ * newly authored link that has not yet been materialized. Returns `undefined` for
+ * anchor-only internal links with no external relationship.
+ *
+ * Targets are data only — never fetched or executed (see security policy).
+ *
+ * @param {WordDocument} document - The document.
+ * @param {Hyperlink} hyperlink - The hyperlink.
+ * @returns {string | undefined} The result.
+ * @private
+ */
+export function hyperlinkTarget(document: WordDocument, hyperlink: Hyperlink): string | undefined {
+    if (hyperlink.relationshipId !== undefined) {
+        return hyperlinksFor(document).targetForRelationship(hyperlink.relationshipId);
+    }
+    return hyperlinksFor(document).pendingTargetFor(hyperlink);
+}
+/**
+ * Remove a hyperlink inline from its paragraph and drop its external relationship on save.
+ *
+ * @param {WordDocument} document - The document.
+ * @param {Paragraph} paragraph - The paragraph.
+ * @param {Hyperlink} hyperlink - The hyperlink.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function removeHyperlink(document: WordDocument, paragraph: Paragraph, hyperlink: Hyperlink): void {
+    paragraph.removeFeatureInline(hyperlink);
+    if (hyperlink.relationshipId !== undefined) {
+        hyperlinksFor(document).removeEntry(hyperlink.relationshipId);
+    }
+}
+/**
+ * Whether paragraph inline content is a modeled hyperlink from this module.
+ *
+ * @param {ParagraphItem} inline - The inline.
+ * @returns {Object} The result.
+ * @private
+ */
+export function isHyperlinkInline(
+    inline: ParagraphItem
+): inline is Hyperlink {
+    return inline instanceof Hyperlink;
+}
+
 let registered: boolean = false;
 
 /**
@@ -1421,9 +2087,9 @@ function reconstructFieldStructure(items: ParagraphItem[]): void {
             continue;
         }
 
-        // Handle FeatureInlineParagraphItem (simple fields)
-        if (item instanceof FeatureInlineParagraphItem && item.featureId === FIELDS) {
-            const value: FeatureInline = item.value;
+        // Handle simple fields
+        if (item instanceof SimpleField) {
+            const value: SimpleField = item;
 
             // Convert SimpleField to complex field structure (multiple ParagraphItems)
             // This expands w:fldSimple into: Field + TextRange (instr) + FieldMark (sep) + TextRange (result) + FieldMark (end)
@@ -1978,6 +2644,36 @@ export function registerFieldsFeature(): void {
     }
     registered = true;
     registerFeature({ id: FIELDS });
+    registerFeature({ id: HYPERLINKS });
+    registerParagraphElementClassifier((item: ParagraphItem): ParagraphElementType | undefined => {
+        if (item instanceof Hyperlink) {
+            return 'hyperlink';
+        }
+        return item instanceof SimpleField ? 'field' : undefined;
+    });
+    registerFeatureMultiPartHandler({
+        featureId: HYPERLINKS,
+        relationshipTypes: HYPERLINK_RELATIONSHIP_TYPES,
+        loadParts(pkg: OpcPackage, ctx: FeatureMultiPartLoadContext): HyperlinksCatalog {
+            return loadCatalog(pkg, ctx.mainPartName);
+        }
+    });
+    registerFeatureMaterializeHandler({
+        featureId: HYPERLINKS,
+        materialize(document: WordDocument): void {
+            const part: FeaturePartState = document.featurePart(HYPERLINKS);
+            if (part instanceof HyperlinksCatalog) {
+                part.materializePending(document);
+            }
+        }
+    });
+    registerFeatureInlineHandler({
+        featureId: HYPERLINKS,
+        wmlLocalName: 'hyperlink',
+        tryParse(element: OpenXmlElement): Hyperlink | undefined {
+            return parseHyperlink(element);
+        }
+    });
     registerFeatureInlineHandler({
         featureId: FIELDS,
         wmlLocalName: 'fldSimple',
@@ -2015,7 +2711,7 @@ function simpleFieldsInParagraph(paragraph: Paragraph): ReadonlyArray<SimpleFiel
     const found: SimpleField[] = [];
     for (const inline of paragraph.items) {
         if (isSimpleFieldInline(inline)) {
-            found.push(inline.value);
+            found.push(inline);
         }
     }
     return found;
@@ -2133,7 +2829,7 @@ export function fieldsInParagraph(paragraph: Paragraph): ReadonlyArray<Field | L
             continue;
         }
         if (isSimpleFieldInline(inline)) {
-            const wrapped: LegacyField = wrapSupportedField('simple', inline.value, undefined, paragraph, inline.value.instruction);
+            const wrapped: LegacyField = wrapSupportedField('simple', inline, undefined, paragraph, inline.instruction);
             if (wrapped !== undefined) {
                 found.push(wrapped);
             }
@@ -2243,12 +2939,8 @@ function removeField(paragraph: Paragraph, field: LegacyField): void {
  */
 function isSimpleFieldInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: SimpleField } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === FIELDS &&
-        inline.value instanceof SimpleField
-    );
+): inline is SimpleField {
+    return inline instanceof SimpleField;
 }
 /**
  * Whether a paragraph item is a modeled field mark from this module.

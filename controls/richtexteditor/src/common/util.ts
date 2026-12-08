@@ -748,6 +748,22 @@ export function convertPixelToPercentage(value: number, offsetValue: number): nu
 }
 
 /**
+ * Removes table rows that do not contain any cell (TD or TH).
+ *
+ * @param {ParentNode} root - specifies the element whose tables are cleaned.
+ * @returns {void}
+ * @hidden
+ */
+export function removeEmptyTableRows(root: ParentNode): void {
+    const rows: NodeListOf<HTMLTableRowElement> = root.querySelectorAll('tr');
+    for (let i: number = 0; i < rows.length; i++) {
+        if (rows[i as number].querySelector(':scope > td, :scope > th') === null) {
+            detach(rows[i as number]);
+        }
+    }
+}
+
+/**
  * @param {string} value - specifies the string value
  * @param {string} editorMode - specifies the string value
  * @returns {string} - returns the string value
@@ -757,6 +773,7 @@ export function resetContentEditableElements(value: string, editorMode: string):
     if (editorMode && editorMode === 'HTML' && value) {
         const valueElementWrapper: HTMLElement = document.createElement('div');
         valueElementWrapper.innerHTML = value.trim();
+        removeEmptyTableRows(valueElementWrapper);
         valueElementWrapper.querySelectorAll('.e-img-inner').forEach((el: Element) => {
             el.setAttribute('contenteditable', 'true');
         });

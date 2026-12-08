@@ -309,7 +309,7 @@ export function registerDocumentSettingsFacades(): void {
         }
     });
 
-    Object.defineProperty(WordDocument.prototype, 'trackRevisions', {
+    Object.defineProperty(WordDocument.prototype, 'trackChanges', {
         configurable: true,
         enumerable: false,
         get(this: WordDocument): boolean {

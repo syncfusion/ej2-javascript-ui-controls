@@ -1082,7 +1082,8 @@ export class ExcelFilterBase extends CheckBoxFilterBase {
 
     // eslint-disable-next-line max-len
     private renderDateTime(options: IFilterArgs, column: string, inputValue: HTMLElement, fValue: string | number | Date | boolean, isRtl: boolean): void {
-        const format: string = getCustomDateFormat(options.format, options.type);
+        const format: string = getCustomDateFormat(options.format, options.type) ||
+            (this.parent['isFromGantt'] ? null : (options.format as string));
         const dateTimePicker: DateTimePicker = new DateTimePicker(extend(
             {
                 format: format,

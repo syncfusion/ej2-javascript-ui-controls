@@ -31,9 +31,10 @@ import { ContentControlType } from '../content-controls/index';
 import { BuiltinDocumentProperties } from '../properties/index';
 import { CustomDocumentProperties } from '../properties/index';
 import { CommentCollection } from '../comments/index';
+import { RevisionCollection } from '../revisions/collection';
 import { BookmarkCollection } from '../bookmarks/index';
 import { FontSubstitutionTable } from '../font-table/index';
-import { MailMergeCatalog } from '../mail-merge/index';
+import { MailMerge } from '../mail-merge/index';
 import { Footnotes } from '../notes/index';
 import { Endnotes } from '../notes/index';
 import { StyleCollection } from '../styles/index';
@@ -122,7 +123,7 @@ declare module './index' {
         /**
          * @private
          */
-        readonly mailMerge: MailMergeCatalog;
+        readonly mailMerge: MailMerge;
 
         /**
          * Document-level footnotes manager. Stable identity; enumerates interned
@@ -186,9 +187,57 @@ declare module './index' {
          */
         readonly settings: DocumentSettings;
         /**
-         * Whether track revisions is enabled (`w:trackRevisions`). Absent → false.
+         * Gets or sets a value indicating whether track changes is enabled in the document.
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.trackChanges = true;
+         * document.save('Output.docx');
+         * ```
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.trackChanges = true;
+         * document.save('Output.docx');
+         * ```
          */
-        trackRevisions: boolean;
+        trackChanges: boolean;
+        /**
+         * Gets the tracked changes in this document, in document order.
+         *
+         * The collection is empty when the document has no revisions. Revisions cannot be
+         * added or removed except by accepting or rejecting them.
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.revisions.acceptAll();
+         * document.save('Output.docx');
+         * ```
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.revisions.acceptAll();
+         * document.save('Output.docx');
+         * ```
+         */
+        readonly revisions: RevisionCollection;
+        /**
+         * Gets a value indicating whether the document contains tracked changes.
+         *
+         * `true` when one or more tracked changes exist; `false` otherwise, including
+         * after every change has been accepted or rejected.
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * if (document.hasChanges) {
+         *     document.revisions.rejectAll();
+         * }
+         * document.save('Output.docx');
+         * ```
+         *
+         * @public
+         */
+        readonly hasChanges: boolean;
         /**
          * Default tab stop in points (`w:defaultTabStop`).
          */
@@ -215,8 +264,7 @@ declare module './index' {
      * @param {ContentControlType} type - Authorable content-control kind.
      * @returns {BlockContentControl} The appended {@link BlockContentControl}.
      *
-     * @example
-     * ```ts
+     * ```typescript
      * import { WordDocument, ContentControlType } from '@syncfusion/ej2-docx';
      * const doc = WordDocument.create();
      * const block = doc.body.addBlockContentControl(ContentControlType.Text);
@@ -343,6 +391,16 @@ declare module './index' {
          * @param fieldResult - Shared parameter (field name, bookmark, formula, picture switch, ...)
          * and the initial (cached) field result text; empty uses the type's default.
          * @param fieldType - Supported FieldType.
+         *
+         * ```typescript
+         * let document: WordDocument = WordDocument.create();
+         * let section: Section = document.sections[0];
+         * let paragraph: Paragraph = section.body.paragraphs[0];
+         * paragraph = section.body.appendParagraph();
+         * let ifField: Field = paragraph.appendField('If', FieldType.If);
+         * ifField.fieldCode = 'IF "100" = "100" "correct" "not correct"';
+         * document.save('IfField.docx');
+         * ```
          */
         appendField(fieldResult: string, fieldType: FieldType): Field;
 
@@ -515,7 +573,7 @@ declare module './document' {
         /**
          * @private
          */
-        readonly mailMerge: MailMergeCatalog;
+        readonly mailMerge: MailMerge;
 
         /**
          * Document-level footnotes manager. Stable identity; enumerates interned
@@ -579,9 +637,57 @@ declare module './document' {
          */
         readonly settings: DocumentSettings;
         /**
-         * Whether track revisions is enabled (`w:trackRevisions`). Absent → false.
+         * Gets or sets a value indicating whether track changes is enabled in the document.
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.trackChanges = true;
+         * document.save('Output.docx');
+         * ```
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.trackChanges = true;
+         * document.save('Output.docx');
+         * ```
          */
-        trackRevisions: boolean;
+        trackChanges: boolean;
+        /**
+         * Gets the tracked changes in this document, in document order.
+         *
+         * The collection is empty when the document has no revisions. Revisions cannot be
+         * added or removed except by accepting or rejecting them.
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.revisions.acceptAll();
+         * document.save('Output.docx');
+         * ```
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * document.revisions.acceptAll();
+         * document.save('Output.docx');
+         * ```
+         */
+        readonly revisions: RevisionCollection;
+        /**
+         * Gets a value indicating whether the document contains tracked changes.
+         *
+         * `true` when one or more tracked changes exist; `false` otherwise, including
+         * after every change has been accepted or rejected.
+         *
+         * ```typescript
+         * let document = WordDocument.open(data);
+         * if (document.hasChanges) {
+         *     document.revisions.rejectAll();
+         * }
+         * document.save('Output.docx');
+         * ```
+         *
+         * @public
+         */
+        readonly hasChanges: boolean;
         /**
          * Default tab stop in points (`w:defaultTabStop`).
          */
@@ -721,6 +827,16 @@ declare module './paragraph' {
          * @param fieldResult - Shared parameter (field name, bookmark, formula, picture switch, ...)
          * and the initial (cached) field result text; empty uses the type's default.
          * @param fieldType - Supported FieldType.
+         *
+         * ```typescript
+         * let document: WordDocument = WordDocument.create();
+         * let section: Section = document.sections[0];
+         * let paragraph: Paragraph = section.body.paragraphs[0];
+         * paragraph = section.body.appendParagraph();
+         * let ifField: Field = paragraph.appendField('If', FieldType.If);
+         * ifField.fieldCode = 'IF "100" = "100" "correct" "not correct"';
+         * document.save('IfField.docx');
+         * ```
          */
         appendField(fieldResult: string, fieldType: FieldType): Field;
 

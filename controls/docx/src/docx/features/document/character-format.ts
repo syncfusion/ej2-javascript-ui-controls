@@ -9,6 +9,7 @@
  * @public
  */
 import { OpenXmlElement } from '../../core/xml/index';
+import { Revision } from '../revisions/collection';
 import { parseOnOff, serializeOnOff } from './on-off';
 import {
     HalfPoints,
@@ -1258,6 +1259,30 @@ export class CharacterFormat {
     private readonly host: CharacterFormatHost;
 
     private rPrExtra: OpenXmlElement[] = [];
+
+    /**
+     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     *
+     * @private
+     */
+    private revisionInternal: Revision[] = [];
+
+    /**
+     * @returns {Revision[]} A copy of the revisions stored on this format object.
+     * @private
+     */
+    listRevisionsInternal(): Revision[] {
+        return this.revisionInternal.slice();
+    }
+
+    /**
+     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceRevisionsInternal(revisions: Revision[]): void {
+        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
+    }
     private styleIdValue: string | undefined;
     private boldValue: boolean | undefined;
     private italicValue: boolean | undefined;
@@ -2433,13 +2458,19 @@ export class CharacterFormat {
     }
 
     /**
-     * Create an independent copy of this character formatting.
-     * All properties are copied; no state is shared with the source.
-     *
-     * The cloned format is detached and has no host until hydrated or
-     * attached to another character-format owner.
+     * Creates the duplicate copy of this character format.
      *
      * @returns {CharacterFormat} Cloned character format.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let range: TextRange = paragraph.appendText('Hello');
+     * range.characterFormat.bold = true;
+     * let clonedFormat: CharacterFormat = range.characterFormat.clone();
+     * paragraph.appendText('World').characterFormat.bold = clonedFormat.bold;
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): CharacterFormat {
@@ -2452,6 +2483,7 @@ export class CharacterFormat {
             fontsValue: snap.fontsValue === undefined ? undefined : { ...snap.fontsValue },
             rPrExtra: snap.rPrExtra.slice()
         });
+        cloned.replaceRevisionsInternal(this.revisionInternal);
         return cloned;
     }
 }

@@ -324,6 +324,20 @@ export class HeadersFootersCatalog implements FeatureMultiPackagePart {
         }
     }
     /**
+     * Binds every loaded header/footer part to a live {@link HeaderFooter} so document-owned
+     * indexes (bookmarks) register the content of parts that were never accessed.
+     * Invoked duck-typed from `WordDocument.fromPackage` after the main document loads.
+     *
+     * @param {WordDocument} document - The document.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    afterMainDocumentLoad(document: WordDocument): void {
+        for (const entry of this.entries.values()) {
+            createHeaderFooterForRelationship(document, entry.relationshipId, entry.kind);
+        }
+    }
+    /**
      * @param {string} relationshipId - The relationship id.
      * @returns {LoadedPart | undefined} The result.
      * @private

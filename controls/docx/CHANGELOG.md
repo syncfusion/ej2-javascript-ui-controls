@@ -2,7 +2,17 @@
 
 ## [Unreleased]
 
-## 35.2.15 (2026-12-01)
+## 35.2.17 (2026-12-08)
+
+### Word
+
+#### Features
+
+- Added support for **accept and reject track changes** in DOCX documents.
+- Added support for **navigating and manipulating bookmarks in DOCX documents through the `BookmarkNavigator` API**, enabling insertion, retrieval, replacement, and deletion of content within bookmarks while preserving document structure, formatting, tables, images, fields, and nested bookmark content.
+- - Added support for **advanced mail merge capabilities in DOCX documents**, including simple, group, and nested group mail merge, mail merge events for customizing field values and image merging, and mail merge options for controlling merge execution and document generation.
+
+## 35.2.14 (2026-11-26)
 
 ### Word
 

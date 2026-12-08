@@ -1,3 +1,5 @@
+import { Ribbon } from './ribbon';
+
 /**
  * Specifies the File Manager internal ID's
  */
@@ -202,3 +204,16 @@ export const RIBBON_KEYTIP_ID: string = '_keytip';
 export const RIBBON_FILE_MENU_WIDTH: string = '--fileMenuWidth';
 /** @hidden */
 export const RIBBON_HELP_PANE_TEMPLATE_WIDTH: string = '--helpTemplateWidth';
+
+// Dialog related constants
+export const DIALOG_ID: string = '_webmcp_dialog';
+export const WEBMCP_CONFIRM_DIALOG: string = 'WebMcpConfirm';
+
+// =============================================================================
+// WEBMCP INTEGRATION
+// =============================================================================
+
+/** @hidden */
+export const getWebMcpTools: string = 'getWebMcpTools';
+/** @hidden */
+export const registerWebMcpTools: string = 'registerWebMcpTools';

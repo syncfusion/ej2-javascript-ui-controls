@@ -1,4 +1,5 @@
 import { arrayItem } from '../../core/compat/array-compat';
+import { Revision } from '../revisions/collection';
 import { pointToTwips, twipsToPoint } from './length';
 import { objectValues } from '../../core/compat/object-compat';
 import { DocxError } from '../../core/errors/docx-error';
@@ -1177,6 +1178,30 @@ export class ParagraphFormat {
     private readonly host: ParagraphFormatHost;
 
     private pPrExtra: OpenXmlElement[] = [];
+
+    /**
+     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     *
+     * @private
+     */
+    private revisionInternal: Revision[] = [];
+
+    /**
+     * @returns {Revision[]} A copy of the revisions stored on this format object.
+     * @private
+     */
+    listRevisionsInternal(): Revision[] {
+        return this.revisionInternal.slice();
+    }
+
+    /**
+     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceRevisionsInternal(revisions: Revision[]): void {
+        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
+    }
     private jcRaw: string | undefined;
     private keepNextValue: boolean | undefined;
     private keepLinesValue: boolean | undefined;
@@ -2418,13 +2443,19 @@ export class ParagraphFormat {
     }
 
     /**
-     * Create an independent copy of this paragraph formatting.
-     * All properties are copied; no state is shared with the source.
-     *
-     * The cloned format is detached and has no host until hydrated or
-     * attached to another paragraph-format owner.
+     * Creates the duplicate copy of this paragraph format.
      *
      * @returns {ParagraphFormat} Cloned paragraph format.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * paragraph.paragraphFormat.beforeSpacing = 12;
+     * let clonedFormat: ParagraphFormat = paragraph.paragraphFormat.clone();
+     * let next: Paragraph = document.sections[0].body.appendParagraph();
+     * next.paragraphFormat.beforeSpacing = clonedFormat.beforeSpacing;
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): ParagraphFormat {
@@ -2438,6 +2469,7 @@ export class ParagraphFormat {
             tabStopsValue: snap.tabStopsValue === undefined ? undefined : snap.tabStopsValue.slice(),
             pPrExtra: snap.pPrExtra.slice()
         });
+        cloned.replaceRevisionsInternal(this.revisionInternal);
         return cloned;
     }
 }

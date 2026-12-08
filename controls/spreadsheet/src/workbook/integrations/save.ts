@@ -102,7 +102,7 @@ export class WorkbookSave extends SaveWorker {
         //Client side export
         if ((!saveSettings.url || saveSettings.url.trim() === '') &&
             (!this.parent.saveUrl || this.parent.saveUrl.trim() === '') &&
-            (saveSettings.saveType === 'Xlsx' || isUndefined(saveSettings.saveType))) {
+            (saveSettings.saveType === 'Xlsx' || isUndefined(saveSettings.saveType)) && !args.jsonConfig) {
             this.saveClient.save(saveSettings.fileName || 'Sample', this.needBlobData);
             return;
         }

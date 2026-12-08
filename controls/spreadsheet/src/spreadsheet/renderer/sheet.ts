@@ -108,8 +108,15 @@ export class SheetRender implements IRenderer {
         colHeaderPanel.style.width = widthCalc;
         colHeaderPanel.style[`${offset}`] = width + 'px';
         this.setHeaderPanelWidth(rowHdr, width);
-        contentPanel.style.width = widthCalc;
-        contentPanel.style[`${offset}`] = width + 'px';
+        const sheetEle: HTMLElement = document.getElementById(this.parent.element.id + '_sheet');
+        const vScrollSize: number = this.getScrollSize();
+        if (sheet.frozenColumns && vScrollSize && sheetEle && sheetEle.clientWidth && width + vScrollSize > sheetEle.clientWidth) {
+            contentPanel.style.width = '1px';
+            contentPanel.style[`${offset}`] = 'calc(100% - 1px)';
+        } else {
+            contentPanel.style.width = widthCalc;
+            contentPanel.style[`${offset}`] = width + 'px';
+        }
         let scroll: HTMLElement =
             (this.contentPanel.nextElementSibling ? this.contentPanel.nextElementSibling : null) as HTMLElement;
         if (scroll) {
@@ -156,8 +163,15 @@ export class SheetRender implements IRenderer {
             } else {
                 headerPanel.style.height = '';
             }
-            contentPanel.style.height = `calc(100% - ${frozenHeight + scrollSize}px)`;
-            const sheetEle: Element = document.getElementById(this.parent.element.id + '_sheet');
+            const sheetEle: HTMLElement = document.getElementById(this.parent.element.id + '_sheet');
+            if (scrollSize && sheetEle && sheetEle.clientHeight && frozenHeight + scrollSize > sheetEle.clientHeight) {
+                headerPanel.style.height = `calc(100% - ${scrollSize}px)`;
+                headerPanel.style.overflow = 'hidden';
+                contentPanel.style.height = '0px';
+            } else {
+                headerPanel.style.overflow = '';
+                contentPanel.style.height = `calc(100% - ${frozenHeight + scrollSize}px)`;
+            }
             if (sheetEle) {
                 const frozenRow: HTMLElement = sheetEle.getElementsByClassName('e-frozen-row')[0] as HTMLElement;
                 if (frozenRow) {

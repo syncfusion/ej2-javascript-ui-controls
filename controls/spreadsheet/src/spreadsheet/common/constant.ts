@@ -304,6 +304,7 @@ export const defaultLocale: object = {
     SheetRenameAlreadyExistsAlert: 'Sheet name already exists. Please enter another name.',
     DeleteSheetAlert: 'You can\'t undo deleting sheets, and you might be removing some data. If you don\'t need it, click OK to delete.',
     DeleteSingleLastSheetAlert: 'A Workbook must contain at least one visible worksheet.',
+    FreezePaneAlert: 'Bring the selected cell into view to freeze panes.',
     PickACategory: 'Pick a category',
     Description: 'Description',
     UnsupportedFile: 'Unsupported File',

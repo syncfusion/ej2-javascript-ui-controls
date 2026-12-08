@@ -1028,6 +1028,9 @@ export class Annotation {
             (inputFields as HTMLElement).style.pointerEvents = '';
             inputFields.parentElement.style.pointerEvents = '';
         }
+        if (this.pdfViewerBase.signatureModule) {
+            this.pdfViewerBase.signatureModule.updateSignatureIndicator(inputFields as HTMLElement, false);
+        }
         if (this.pdfViewer.formDesignerModule) {
             this.pdfViewer.formDesignerModule.updateSignatureValue(annotation.id);
         } else {

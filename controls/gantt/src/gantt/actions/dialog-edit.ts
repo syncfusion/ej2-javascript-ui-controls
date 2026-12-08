@@ -2708,6 +2708,7 @@ export class DialogEdit {
         const ganttObj: Gantt = this.parent;
         let gridModel: GridModel = this.beforeOpenArgs[itemName as string];
         gridModel.enableAdaptiveUI = this.parent.enableAdaptiveUI;
+        gridModel['isFromGantt'] = true;
         const ganttData: IGanttData = this.beforeOpenArgs.rowData;
         let preData: ITaskSegment[] = [];
         if (this.isEdit) {

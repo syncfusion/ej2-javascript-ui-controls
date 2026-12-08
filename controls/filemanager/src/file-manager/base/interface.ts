@@ -110,6 +110,12 @@ export interface ReadArgs {
     id?: string;
     isFileOpenPrevent?: boolean;
 }
+/** Payload for dialogs that take a caller-supplied localized message (e.g. WebMcpConfirm). Separate from ReadArgs / SelectedEventArgs to avoid breaking those. */
+/** @hidden */
+export interface DialogEventArgs {
+    /** Human-readable message for the dialog content. */
+    message?: string;
+}
 /** @hidden */
 export interface MouseArgs {
     target?: Element;
@@ -846,6 +852,7 @@ export interface IFileManager extends Component<HTMLElement> {
     dialogObj: Dialog;
     viewerObj: Dialog;
     extDialogObj: Dialog;
+    webMcpConfirmSettle: ((value: boolean) => void) | null;
     splitterObj: Splitter;
     breadCrumbBarNavigation: HTMLElement;
     breadCrumbNavElement: HTMLElement;
@@ -981,8 +988,6 @@ export interface IContextMenu extends Component<HTMLElement> {
  * Defines the event arguments for the `beforeWebMcpToolExecute` event.
  * Provides access to the tool name and its input arguments before execution,
  * and allows the application to inspect, modify, or cancel the operation.
- *
- * @hidden
  */
 export interface WebMcpToolExecuteEventArgs {
     /**
@@ -991,27 +996,42 @@ export interface WebMcpToolExecuteEventArgs {
      */
     cancel?: boolean;
     /**
-     * Specifies the name of the WebMCP tool being executed (e.g. `'getSelectedFiles'`, `'manageFileSystemItems'`).
+     * Specifies the unprefixed name of the WebMCP tool being executed.
      */
-    toolName?: string;
+    toolName: string;
+    /**
+     * Built-in tool name, or `'Custom'` for a host-supplied tool.
+     */
+    command: string;
     /**
      * Specifies the arguments passed to the tool.
      * The shape of this object matches the tool's `inputSchema` as defined in the tool registry.
      */
     toolArgs?: object;
     /**
-     * Specifies a custom response message to send back to the AI when tool execution is cancelled,
-     * either by setting `cancel` to `true` or when the user dismisses the confirmation dialog.
+     * Host-supplied result. When set, the dispatcher returns it and does not run the built-in handler.
+     */
+    result?: unknown;
+    /**
+     * Async host work the dispatcher awaits before continuing.
+     */
+    promise?: Promise<void>;
+    /**
+     * Specifies a custom response message to send back to the AI when tool execution is cancelled.
      * When not provided, a default cancellation message is sent to the AI.
      */
     cancellationResponse?: string;
+    /**
+     * When true, the dispatcher opens the localized File Manager confirmation dialog
+     * before create, rename, delete, upload, and download. A host `approvalHandler`
+     * on `webMcpSettings` is used instead of the dialog when one is assigned.
+     */
+    showConfirmationDialog?: boolean;
 }
 
 /**
  * Defines the structure of a WebMCP tool, including its name, description,
  * and input/output JSON schemas used for tool registration and execution.
- *
- * @hidden
  */
 export interface WebMcpTool {
     /**
@@ -1023,21 +1043,29 @@ export interface WebMcpTool {
      */
     description: string;
     /**
+     * Contract mutability. Omitted on older custom tool objects.
+     */
+    mutability?: string;
+    /**
      * The JSON schema object that defines the expected input parameters for the tool.
      */
     inputSchema: object;
     /**
      * The JSON schema object that defines the structure of the tool's output response.
      */
-    outputSchema: object;
+    outputSchema?: object;
     /**
      * Annotations object containing metadata about the tool (e.g., readOnlyHint flag).
      */
-    annotations: object;
+    annotations?: object;
     /**
      * A function that executes the tool's logic when invoked.
      */
     execute?: Function;
+    /**
+     * Marks a host-supplied tool. The dispatcher does not run a built-in handler for it.
+     */
+    custom?: boolean;
 }
 
 /**
@@ -1050,7 +1078,7 @@ export interface WebMcpToolResponse {
     /**
      * The content array containing the response with type and text fields.
      */
-    content: { type: string; text: string }[];
+    content: { type: 'text'; text: string }[];
     /**
      * Specifies whether the response represents an error condition.
      */

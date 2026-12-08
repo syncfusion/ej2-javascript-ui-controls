@@ -645,6 +645,7 @@ export class Signature {
                         } else {
                             currentField.className = 'e-pdfviewer-signatureformfields-signature';
                         }
+                        this.updateSignatureIndicator(currentField, true);
                         if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
                             const key: string = target.offsetParent.offsetParent.id.split('_')[0] + '_content';
                             annot.bounds = { x: bounds.x * zoomvalue, y: bounds.y * zoomvalue,
@@ -728,6 +729,7 @@ export class Signature {
         } else {
             currentField.className = 'e-pdfviewer-signatureformfields-signature';
         }
+        this.updateSignatureIndicator(currentField, true);
         if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
             const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
             const key: string = target.offsetParent.offsetParent.id.split('_')[0] + '_content';
@@ -1080,6 +1082,60 @@ export class Signature {
                                                             selectedItem.formFieldAnnotationType, selectedItem);
             }
         }
+    }
+
+    /**
+     * Shows or hides the signature/initial indicator label of a field.
+     * The label is shown only while the field holds no value and is hidden as soon as
+     * a signature/initial is captured, so that it never overlaps the drawn content.
+     *
+     * @param {HTMLElement} fieldElement - The signature/initial field element
+     * @param {boolean} isHidden - Whether the indicator label has to be hidden
+     * @public
+     * @returns {void}
+     */
+    public updateSignatureIndicator(fieldElement: HTMLElement, isHidden: boolean): void {
+        if (!fieldElement) {
+            return;
+        }
+        const indicatorElement: HTMLElement = this.getSignatureIndicatorElement(fieldElement);
+        if (indicatorElement) {
+            indicatorElement.style.visibility = isHidden ? 'hidden' : 'visible';
+        }
+    }
+
+    /**
+     * Resolves the signature/initial indicator label element of the given field.
+     * In the viewer the field id ends with "input_pageIndex_index" and the indicator is the
+     * "signIcon_pageIndex_index" element rendered on the text layer. In the designer the
+     * indicator is the next sibling of the field element.
+     *
+     * @param {HTMLElement} fieldElement - The signature/initial field element
+     * @private
+     * @returns {HTMLElement} - The indicator label element, if it is present
+     */
+    private getSignatureIndicatorElement(fieldElement: HTMLElement): HTMLElement {
+        if (!fieldElement) {
+            return null;
+        }
+        const fieldId: string = fieldElement.id;
+        if (fieldId) {
+            const idParts: string[] = fieldId.split('_');
+            const pageIndex: string = idParts[idParts.length - 2];
+            const fieldIndex: string = idParts[idParts.length - 1];
+            const indicator: HTMLElement = document.getElementById('signIcon_' + pageIndex + '_' + fieldIndex) ||
+                document.getElementById('initialIcon_' + pageIndex + '_' + fieldIndex);
+            if (indicator) {
+                return indicator;
+            }
+        }
+        const nextSibling: HTMLElement = fieldElement.nextElementSibling as HTMLElement;
+        if (nextSibling && (nextSibling.id.indexOf('signIcon_') === 0 || nextSibling.id.indexOf('initialIcon_') === 0)) {
+            return nextSibling;
+        }
+        const parentIndicator: HTMLElement = fieldElement.parentElement ?
+            fieldElement.parentElement.querySelector('[id^="signIcon_"], [id^="initialIcon_"]') as HTMLElement : null;
+        return parentIndicator;
     }
 
     /**

@@ -92,6 +92,7 @@ export declare function applyCharacterDeclarations(cFormat: CharacterFormat, d: 
  *
  * @param {string | undefined} value - The value.
  * @returns {string | undefined} The result of the operation.
+ * @private
  */
 export declare function parseCssHex(value: string | undefined): string | undefined;
 /**

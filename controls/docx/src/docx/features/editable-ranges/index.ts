@@ -1,11 +1,9 @@
+import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
 import { WordDocument } from '../document/document';
 import { FeatureBlock } from '../document/feature-block';
-import { FeatureInline } from '../document/feature-inline';
 import { Paragraph, BlockContent } from '../document/paragraph';
-import {
-    FeatureInlineParagraphItem,
-    ParagraphItem
-} from '../document/text-range';
+import { ParagraphItem } from '../document/text-range';
+import { FeatureInline } from '../document/feature-inline';
 import { isWml, wmlAttr, wmlElement } from '../document/wml';
 import { enumValues } from '../../core/compat/object-compat';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
@@ -125,7 +123,7 @@ function parseColumn(raw: string | undefined): number | undefined {
  *
  * @private
  */
-export class EditableRangeStart implements FeatureInline, FeatureBlock {
+export class EditableRangeStart extends ParagraphItem implements FeatureInline, FeatureBlock {
     private rangeIdValue: number;
     private editorGroupValue: EditableRangeEditorGroup | undefined;
     private editorValue: string | undefined;
@@ -146,6 +144,7 @@ export class EditableRangeStart implements FeatureInline, FeatureBlock {
         readonly displacedByCustomXml?: DisplacedByCustomXml | undefined;
         readonly residualAttributes?: ReadonlyArray<OpenXmlAttribute> | undefined;
     }) {
+        super();
         this.rangeIdValue = rangeId;
         this.editorGroupValue = options == null ? undefined : options.editorGroup;
         this.editorValue = options == null ? undefined : options.editor;
@@ -231,11 +230,13 @@ export class EditableRangeStart implements FeatureInline, FeatureBlock {
         return this.residual;
     }
     /**
-     * @returns {void} Nothing is returned.
+     * Creates a detached copy of this marker.
+     *
+     * @returns {EditableRangeStart} The copy.
      * @private
      */
-    releaseContent(): void {
-        return;
+    clone(): EditableRangeStart {
+        return cloneEditableRangeStart(this);
     }
     toOpenXml(): OpenXmlElement {
         const attributes: OpenXmlAttribute[] = [wmlAttr('id', String(this.rangeIdValue))];
@@ -266,7 +267,7 @@ export class EditableRangeStart implements FeatureInline, FeatureBlock {
  *
  * @private
  */
-export class EditableRangeEnd implements FeatureInline, FeatureBlock {
+export class EditableRangeEnd extends ParagraphItem implements FeatureInline, FeatureBlock {
     private rangeIdValue: number;
     private displacedByCustomXmlValue: DisplacedByCustomXml | undefined;
     private readonly residual: OpenXmlAttribute[];
@@ -279,6 +280,7 @@ export class EditableRangeEnd implements FeatureInline, FeatureBlock {
         readonly displacedByCustomXml?: DisplacedByCustomXml | undefined;
         readonly residualAttributes?: ReadonlyArray<OpenXmlAttribute> | undefined;
     }) {
+        super();
         this.rangeIdValue = rangeId;
         this.displacedByCustomXmlValue = options == null ? undefined : options.displacedByCustomXml;
         this.residual = (options == null ? undefined : options.residualAttributes) !== undefined ? [...options.residualAttributes] : [];
@@ -323,11 +325,13 @@ export class EditableRangeEnd implements FeatureInline, FeatureBlock {
         return this.residual;
     }
     /**
-     * @returns {void} Nothing is returned.
+     * Creates a detached copy of this marker.
+     *
+     * @returns {EditableRangeEnd} The copy.
      * @private
      */
-    releaseContent(): void {
-        return;
+    clone(): EditableRangeEnd {
+        return cloneEditableRangeEnd(this);
     }
     toOpenXml(): OpenXmlElement {
         const attributes: OpenXmlAttribute[] = [wmlAttr('id', String(this.rangeIdValue))];
@@ -483,9 +487,7 @@ function locateMarker(document: WordDocument, marker: EditableRangeStart | Edita
         const content: ParagraphItem[] = paragraph.items.toArray();
         for (const [i, item] of content.entries()) {
             // TS 3.3 does not narrow ParagraphItem through `(x == null ? undefined : x.type)`.
-            if (item !== undefined &&
-                item instanceof FeatureInlineParagraphItem &&
-                item.value === marker) {
+            if (item !== undefined && item === marker) {
                 found = { kind: 'inline', paragraph, index: i };
                 return;
             }
@@ -701,24 +703,18 @@ export function remapEditableRangeIdsInParagraphToPending(paragraph: Paragraph):
         return candidate;
     };
     for (const item of content) {
-        if (!(item instanceof FeatureInlineParagraphItem)) {
-            continue;
-        }
-        if (item.value instanceof EditableRangeStart || item.value instanceof EditableRangeEnd) {
-            const oldId: number = item.value.rangeId;
+        if (item instanceof EditableRangeStart || item instanceof EditableRangeEnd) {
+            const oldId: number = item.rangeId;
             if (!oldToPending.has(oldId)) {
                 oldToPending.set(oldId, allocPending());
             }
         }
     }
     for (const inline of content) {
-        if (!(inline instanceof FeatureInlineParagraphItem)) {
-            continue;
-        }
-        if (inline.value instanceof EditableRangeStart || inline.value instanceof EditableRangeEnd) {
-            const pending: number = oldToPending.get(inline.value.rangeId);
+        if (inline instanceof EditableRangeStart || inline instanceof EditableRangeEnd) {
+            const pending: number = oldToPending.get(inline.rangeId);
             if (pending !== undefined) {
-                inline.value.setRangeId(pending);
+                inline.setRangeId(pending);
             }
         }
     }
@@ -757,12 +753,9 @@ export function cloneEditableRangeMarkersFromParagraph(document: WordDocument, s
     };
     const content: ParagraphItem[] = sourceParagraph.items.toArray();
     for (const inline of content) {
-        if (!(inline instanceof FeatureInlineParagraphItem)) {
-            continue;
-        }
-        if (inline.value instanceof EditableRangeStart || inline.value instanceof EditableRangeEnd) {
-            if (!oldToPending.has(inline.value.rangeId)) {
-                oldToPending.set(inline.value.rangeId, allocPending());
+        if (inline instanceof EditableRangeStart || inline instanceof EditableRangeEnd) {
+            if (!oldToPending.has(inline.rangeId)) {
+                oldToPending.set(inline.rangeId, allocPending());
             }
         }
     }
@@ -772,25 +765,25 @@ export function cloneEditableRangeMarkersFromParagraph(document: WordDocument, s
     }[] = [];
     for (const [i, inline] of content.entries()) {
         // TS 3.3 does not narrow ParagraphItem through `(x == null ? undefined : x.type)`.
-        if (inline === undefined || !(inline instanceof FeatureInlineParagraphItem)) {
+        if (inline === undefined) {
             continue;
         }
-        const pending: number = oldToPending.get(inline.value instanceof EditableRangeStart || inline.value instanceof EditableRangeEnd
-            ? inline.value.rangeId
+        const pending: number = oldToPending.get(inline instanceof EditableRangeStart || inline instanceof EditableRangeEnd
+            ? inline.rangeId
             : Number.NaN);
         if (pending === undefined) {
             continue;
         }
-        if (inline.value instanceof EditableRangeStart) {
+        if (inline instanceof EditableRangeStart) {
             markers.push({
                 index: i,
-                marker: cloneEditableRangeStart(inline.value, { rangeId: pending })
+                marker: cloneEditableRangeStart(inline, { rangeId: pending })
             });
         }
-        else if (inline.value instanceof EditableRangeEnd) {
+        else if (inline instanceof EditableRangeEnd) {
             markers.push({
                 index: i,
-                marker: cloneEditableRangeEnd(inline.value, { rangeId: pending })
+                marker: cloneEditableRangeEnd(inline, { rangeId: pending })
             });
         }
     }
@@ -889,11 +882,8 @@ function collectEditableRangeMarkersInDocumentOrder(document: WordDocument): Edi
     };
     const visitParagraphInlines: (paragraph: Paragraph) => void = (paragraph: Paragraph): void => {
         for (const inline of paragraph.items) {
-            if (!(inline instanceof FeatureInlineParagraphItem)) {
-                continue;
-            }
-            if (inline.value instanceof EditableRangeStart || inline.value instanceof EditableRangeEnd) {
-                push(inline.value);
+            if (inline instanceof EditableRangeStart || inline instanceof EditableRangeEnd) {
+                push(inline);
             }
         }
     };
@@ -1023,7 +1013,7 @@ export function editableRangesStartingInParagraph(paragraph: Paragraph): Readonl
     const all: ReadonlyArray<EditableRange> = editableRangesInDocument(owner);
     return all.filter((range: EditableRange) => {
         for (const inline of paragraph.items) {
-            if (inline instanceof FeatureInlineParagraphItem && inline.value === range.startMarker) {
+            if (inline === range.startMarker) {
                 return true;
             }
         }
@@ -1155,6 +1145,7 @@ export function registerEditableRangesFeature(): void {
     }
     registered = true;
     registerFeature({ id: EDITABLE_RANGES });
+    registerParagraphElementClassifier((item: ParagraphItem): ParagraphElementType | undefined => (item instanceof EditableRangeStart || item instanceof EditableRangeEnd ? 'editableRange' : undefined));
     registerFeatureInlineHandler({
         featureId: EDITABLE_RANGES,
         wmlLocalName: 'permStart',
@@ -1200,12 +1191,8 @@ export function registerEditableRangesFeature(): void {
  */
 export function isEditableRangeStartInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: EditableRangeStart } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === EDITABLE_RANGES &&
-        inline.value instanceof EditableRangeStart
-    );
+): inline is EditableRangeStart {
+    return inline instanceof EditableRangeStart;
 }
 /**
  * Whether paragraph inline content is a modeled editable-range end marker
@@ -1217,12 +1204,8 @@ export function isEditableRangeStartInline(
  */
 export function isEditableRangeEndInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: EditableRangeEnd } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === EDITABLE_RANGES &&
-        inline.value instanceof EditableRangeEnd
-    );
+): inline is EditableRangeEnd {
+    return inline instanceof EditableRangeEnd;
 }
 /**
  * Options when wrapping existing paragraph content in an editable range.

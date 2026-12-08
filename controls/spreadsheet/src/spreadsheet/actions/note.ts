@@ -134,7 +134,11 @@ export class SpreadsheetNote {
         const cellIndexes: number[] = getCellIndexes(this.parent.getActiveSheet().activeCell);
         const targetElement: HTMLElement = this.parent.getCell(cellIndexes[0], cellIndexes[1]);
         if (!isNullOrUndefined(targetElement) && ((targetElement.children.length === 0) || (targetElement.children.length > 0 && targetElement.children[targetElement.childElementCount - 1].className.indexOf('e-addNoteIndicator') === -1) )) {
-            const note: ExtendedNoteModel = { id: getUniqueID('e_note'), rowIdx: cellIndexes[0], colIdx: cellIndexes[1], text: '', isVisible: this.isShowAllNotes };
+            const note: ExtendedNoteModel = { id: getUniqueID('e_note'), rowIdx: cellIndexes[0], colIdx: cellIndexes[1], text: '',
+                isVisible: this.isShowAllNotes };
+            if (this.parent.author) {
+                note.author = this.parent.author;
+            }
             if (!sheet.notes) {
                 sheet.notes = [];
             }

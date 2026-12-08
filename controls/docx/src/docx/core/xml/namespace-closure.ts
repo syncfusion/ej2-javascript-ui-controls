@@ -57,6 +57,7 @@ function ignorablePrefixes(attributes: ReadonlyArray<OpenXmlAttribute>): string[
  * @param {ReadonlyArray<OpenXmlChild>} children - Serialized children.
  * @param {ReadonlyArray<OpenXmlAttribute>} rootAttributes - Root attributes, including `mc:Ignorable`.
  * @returns {NamespaceDeclaration[]} Declarations to emit on the part root.
+ * @private
  */
 export function closePartNamespaces(
     loaded: ReadonlyArray<NamespaceDeclaration>,

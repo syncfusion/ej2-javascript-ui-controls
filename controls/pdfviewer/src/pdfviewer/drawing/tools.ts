@@ -2123,6 +2123,53 @@ export class ResizeTool extends ToolBase {
     }
 
     /**
+     * Grows a resized FreeText annotation so that the wrapped text stays inside its bounds when enableAutoFit is enabled.
+     * @param {PdfAnnotationBaseModel} annotation - Specified the resized annotation.
+     * @returns {void}
+     */
+    private fitFreeTextHeightToContent(annotation: PdfAnnotationBaseModel): void {
+        if (annotation.shapeAnnotationType !== 'FreeText' || !this.pdfViewerBase.pdfViewer.freeTextSettings.enableAutoFit ||
+            !annotation.dynamicText || !annotation.wrapper) {
+            return;
+        }
+        const width: number = annotation.wrapper.actualSize.width;
+        const height: number = annotation.wrapper.actualSize.height;
+        // The renderer reserves padding of 3 * 1.8 * stroke around the text and adds one stroke back to the width.
+        const stroke: number = Math.ceil(annotation.thickness || 0);
+        const textPadding: number = stroke * 3 * 1.8;
+        const availableWidth: number = Math.max(0, width - textPadding + stroke - 2);
+        const lineHeight: number = annotation.fontSize * 1.2;
+        const canvas: HTMLCanvasElement = document.createElement('canvas');
+        const context: CanvasRenderingContext2D = canvas.getContext('2d');
+        context.font = (annotation.font && annotation.font.isBold ? 'bold ' : '') + annotation.fontSize + 'px ' + annotation.fontFamily;
+        let lineCount: number = 0;
+        const paragraphs: string[] = annotation.dynamicText.split('\n');
+        // The renderer breaks lines character by character (break-all), spaces included.
+        for (let i: number = 0; i < paragraphs.length; i++) {
+            const paragraph: string = paragraphs[parseInt(i.toString(), 10)];
+            let line: string = '';
+            lineCount++;
+            for (let k: number = 0; k < paragraph.length; k++) {
+                const next: string = line + paragraph.charAt(k);
+                if (line && context.measureText(next).width > availableWidth) {
+                    lineCount++;
+                    line = paragraph.charAt(k);
+                } else {
+                    line = next;
+                }
+            }
+        }
+        this.pdfViewerBase.releaseCanvas(canvas);
+        const requiredHeight: number = Math.ceil((lineCount * lineHeight) + textPadding);
+        if (requiredHeight > height) {
+            this.commandHandler.nodePropertyChange(annotation, {
+                bounds: { x: annotation.wrapper.offsetX, y: annotation.wrapper.offsetY + ((requiredHeight - height) / 2),
+                    width: width, height: requiredHeight }
+            } as PdfAnnotationBaseModel);
+        }
+    }
+
+    /**
      * @private
      * @param {MouseEventArgs} args - Specified the mouse event arguments.
      * @param {boolean} isPreventHistory - Specified the prevent history value.
@@ -2142,6 +2189,7 @@ export class ResizeTool extends ToolBase {
             this.blocked = this.scaleObjects(
                 deltaValues.width, deltaValues.height, this.corner, this.currentPosition,
                 this.initialPosition, this.prevSource, args.info.ctrlKey);
+            this.fitFreeTextHeightToContent(this.prevSource);
             if (this.commandHandler.selectedItems && this.commandHandler.selectedItems.annotations &&
                 this.commandHandler.selectedItems.annotations[0] && this.commandHandler.selectedItems.annotations[0].shapeAnnotationType === 'Stamp') {
                 if (this.commandHandler.stampSettings.minHeight || this.commandHandler.stampSettings.minWidth) {

@@ -7,10 +7,18 @@ import {
 } from './paragraph';
 import { isWml } from './wml';
 import { OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
-import { tryParseBookmarkStart, tryParseBookmarkEnd, BookmarkStart, BookmarkEnd } from '../bookmarks/index';
-import { ParagraphItem } from './paragraph-item';
+import { tryParseBookmarkStart, tryParseBookmarkEnd, deferredBookmarkEnds, firstParagraphOfBlocks, lastParagraphOfTableLike, tableOfBlock, BookmarkStart, BookmarkEnd } from '../bookmarks/index';
 export { BodyBlockParseContext, FeatureBlockHandler };
 export { registerFeatureBlockHandler, resetFeatureBlockHandlers, tryParseFeatureBlock, serializeFeatureBlock };
+/**
+ * Parses body children and stabilizes body-level bookmarks exactly once, so the
+ * returned blocks hold no bookmark wrappers.
+ *
+ * @param {ReadonlyArray<OpenXmlChild>} children - The body children.
+ * @param {BodyBlockParseContext} ctx - The parse context.
+ * @returns {BlockContent[]} The stabilized blocks.
+ * @private
+ */
 export function parseBodyBlocks(children: ReadonlyArray<OpenXmlChild>, ctx: BodyBlockParseContext): BlockContent[] {
     const blocks: BlockContent[] = [];
 
@@ -24,7 +32,6 @@ export function parseBodyBlocks(children: ReadonlyArray<OpenXmlChild>, ctx: Body
             continue;
         }
 
-        // Handle bookmarks at body level (between paragraphs)
         const bookmarkStart: BookmarkStart | undefined = tryParseBookmarkStart(child);
         if (bookmarkStart !== undefined) {
             blocks.push({ type: 'bookmark-start', bookmarkStart });
@@ -44,73 +51,98 @@ export function parseBodyBlocks(children: ReadonlyArray<OpenXmlChild>, ctx: Body
         }
         blocks.push({ type: 'opaque', xml: child });
     }
-    return blocks;
+    return stabilizeBodyLevelBookmarks(blocks);
+}
+
+function insertLeading(paragraph: Paragraph, markers: ReadonlyArray<BookmarkStart | BookmarkEnd>): void {
+    let at: number = 0;
+    for (const marker of markers) {
+        paragraph.items.insertFromParse(at, marker);
+        at += 1;
+    }
 }
 
 /**
- * Stabilize body blocks by moving body-level bookmarks:
- * - BookmarkStart at body level → inject as first item into NEXT paragraph
- * - BookmarkEnd after a table → set isAfterTableMark=true, place in last paragraph of last table cell
- * - BookmarkEnd after a paragraph → set isAfterParagraphMark=true, serialize after paragraph
+ * Moves body-level bookmark wrappers into paragraphs:
+ * - starts (and ends with no preceding paragraph/table) become the first items of the next paragraph;
+ * - an end after a paragraph is appended to it with `isAfterParagraphMark`;
+ * - an end after a table goes to the table's last paragraph with `isAfterTableMark`;
+ * - markers left at the end of the body go to the last paragraph, or a new minimal one.
  *
  * @param {BlockContent[]} blocks - The blocks to stabilize.
- * @returns {BlockContent[]} Stabilized blocks with bookmarks moved into paragraphs/tables.
+ * @returns {BlockContent[]} Blocks without bookmark wrappers.
  * @private
  */
 export function stabilizeBodyLevelBookmarks(blocks: BlockContent[]): BlockContent[] {
     const result: BlockContent[] = [];
-    const pendingBookmarkStarts: BookmarkStart[] = [];
+    const pending: Array<BookmarkStart | BookmarkEnd> = [];
+    let previous: BlockContent | undefined;
 
-    for (let i: number = 0; i < blocks.length; i++) {
-        // eslint-disable-next-line security/detect-object-injection -- array index bounded by loop counter
-        const block: BlockContent = blocks[i];
-
+    for (const block of blocks) {
         if (block.type === 'bookmark-start') {
-            // BookmarkStart at body level: will inject into next paragraph
-            pendingBookmarkStarts.push(block.bookmarkStart);
+            pending.push(block.bookmarkStart);
             continue;
         }
-
         if (block.type === 'bookmark-end') {
-            // BookmarkEnd at body level: check what follows
-            const nextBlock: BlockContent | undefined = i + 1 < blocks.length ? blocks[i + 1] : undefined;
-
-            if (nextBlock && nextBlock.type === 'paragraph') {
-                // Paragraph follows: set flag to serialize after previous paragraph
-                block.bookmarkEnd.isAfterParagraphMark = true;
-                if (result.length > 0) {
-                    const prevBlock: BlockContent | undefined = result[result.length - 1];
-                    if (prevBlock && prevBlock.type === 'paragraph') {
-                        prevBlock.paragraph.items.add(block.bookmarkEnd);
-                        continue;
-                    }
-                }
-            } else if (nextBlock && nextBlock.type === 'feature') {
-                // Check if it's a table (feature blocks include tables)
-                // For now, handle tables when we can identify them
-                block.bookmarkEnd.isAfterTableMark = true;
+            const end: BookmarkEnd = block.bookmarkEnd;
+            if (previous !== undefined && previous.type === 'paragraph') {
+                end.isAfterParagraphMark = true;
+                previous.paragraph.items.addFromParse(end);
+                continue;
             }
-
-            // If we couldn't place it yet, keep it for now (will be in result as opaque)
-            result.push(block);
+            const table: ReturnType<typeof tableOfBlock> = previous === undefined ? undefined : tableOfBlock(previous);
+            const last: Paragraph | undefined = table === undefined ? undefined : lastParagraphOfTableLike(table);
+            if (last !== undefined) {
+                end.isAfterTableMark = true;
+                last.items.addFromParse(end);
+                continue;
+            }
+            pending.push(end);
             continue;
         }
-
-        if (block.type === 'paragraph') {
-            // Inject pending BookmarkStarts as first items into this paragraph
-            for (const bookmarkStart of pendingBookmarkStarts) {
-                block.paragraph.items.add(bookmarkStart);
+        if (pending.length > 0) {
+            let target: Paragraph | undefined;
+            if (block.type === 'paragraph') {
+                target = block.paragraph;
+            } else {
+                const table: ReturnType<typeof tableOfBlock> = tableOfBlock(block);
+                const rows: Array<{ listCells(): Array<{ listBlocks(): ReadonlyArray<BlockContent> }> }> =
+                    table === undefined ? [] : table.listRows();
+                const cells: Array<{ listBlocks(): ReadonlyArray<BlockContent> }> = rows.length === 0 ? [] : rows[0].listCells();
+                target = cells.length === 0 ? undefined : firstParagraphOfBlocks(cells[0].listBlocks());
             }
-            pendingBookmarkStarts.length = 0;
-
-            result.push(block);
-            continue;
+            if (target !== undefined) {
+                insertLeading(target, pending);
+                pending.length = 0;
+            }
         }
-
         result.push(block);
+        previous = block.type === 'paragraph' || tableOfBlock(block) !== undefined ? block : undefined;
     }
 
+    if (pending.length > 0) {
+        let host: Paragraph | undefined;
+        for (let i: number = result.length - 1; i >= 0; i -= 1) {
+            // eslint-disable-next-line security/detect-object-injection -- loop counter
+            const candidate: BlockContent = result[i];
+            if (candidate.type === 'paragraph') {
+                host = candidate.paragraph;
+                break;
+            }
+        }
+        if (host === undefined) {
+            host = new Paragraph(undefined);
+            result.push({ type: 'paragraph', paragraph: host });
+        }
+        for (const marker of pending) {
+            host.items.addFromParse(marker);
+        }
+    }
     return result;
+}
+
+function bookmarkEndsAfter(paragraph: Paragraph, boundary: 'paragraph' | 'table'): OpenXmlElement[] {
+    return deferredBookmarkEnds(paragraph, boundary).map((end: BookmarkEnd) => end.toOpenXml());
 }
 
 export function serializeBodyBlocks(blocks: ReadonlyArray<BlockContent>): OpenXmlElement[] {
@@ -118,18 +150,7 @@ export function serializeBodyBlocks(blocks: ReadonlyArray<BlockContent>): OpenXm
     for (const block of blocks) {
         if (block.type === 'paragraph') {
             out.push(block.paragraph.toOpenXml());
-
-            // Emit BookmarkEnd elements with isAfterParagraphMark=true after the paragraph
-            const paragraphItems: ReadonlyArray<ParagraphItem> = block.paragraph.items.toArray();
-            for (const item of paragraphItems) {
-                if (item === undefined) {
-                    continue;
-                }
-                // Only BookmarkEnd with isAfterParagraphMark=true serializes at body level
-                if ((item as any).type === 'bookmarkEnd' && (item as any).isAfterParagraphMark === true) {
-                    out.push((item as any).toOpenXml());
-                }
-            }
+            out.push(...bookmarkEndsAfter(block.paragraph, 'paragraph'));
 
             // Word pageBreakAfter: emit a separate page-break paragraph after
             // content — never invent w:pageBreakAfter on pPr, and never put the
@@ -142,7 +163,11 @@ export function serializeBodyBlocks(blocks: ReadonlyArray<BlockContent>): OpenXm
         }
         if (block.type === 'feature') {
             out.push(serializeFeatureBlock(block));
-            // TODO: Handle BookmarkEnd with isAfterTableMark, isAfterRowMark, isAfterCellMark for tables
+            const table: ReturnType<typeof tableOfBlock> = tableOfBlock(block);
+            const last: Paragraph | undefined = table === undefined ? undefined : lastParagraphOfTableLike(table);
+            if (last !== undefined) {
+                out.push(...bookmarkEndsAfter(last, 'table'));
+            }
             continue;
         }
         if (block.type === 'bookmark-start') {

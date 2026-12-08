@@ -33,7 +33,7 @@ import { asMutable } from '../../core/shapes/dom-utils';
 import { allocateNextDrawingElementId } from '../../core/shapes/drawing-element-id';
 import { Shape } from '../../core/shapes/shape';
 import { walkSlideShapeTree } from '../../core/shapes/walk';
-import { Slide } from '../../core/slideimplementation/slide';
+import { PictureMediaAccess } from '../../core/pictures/media-access';
 import { arrayAt } from '../../core/util/es5-compat';
 import { coordinateToEmuString } from '../../core/util/length-units';
 import { OoxmlAttribute, OoxmlElement } from '../../core/xml/index';
@@ -166,6 +166,19 @@ export interface AddChartOptions {
     readonly from?: AddChartFromExcelSource;
 }
 /**
+ * Minimal part host for chart insertion: a slide, or a notes slide (same `p:spTree` / graphicFrame / relationship shape).
+ *
+ * @internal
+ */
+export interface ChartHost {
+    readonly partName: string;
+    getPresentation(): Presentation | undefined;
+    getLimits(): SecurityLimits;
+    getRoot(): OoxmlElement;
+    notifyMutate(): void;
+    getMediaAccess(): PictureMediaAccess | undefined;
+}
+/**
  * Adds a classic chart to the slide and returns its handle.
  *
  * @throws {Error} When the type is ChartEx/unknown or the slide is unbound.
@@ -177,7 +190,7 @@ export interface AddChartOptions {
  * @param {AddChartOptions} options - Classic type key and optional geometry / name.
  * @returns {*} Bound {@link Chart} for the new graphic frame.
  */
-export function addChart(slide: Slide, options: AddChartOptions): Chart {
+export function addChart(slide: ChartHost, options: AddChartOptions): Chart {
     if (options.bounds === undefined || options.bounds === null) {
         throw new ChartsError('addChart requires options.bounds (x, y, width, height in points)', partNameOptions(slide.partName));
     }

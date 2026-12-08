@@ -14,7 +14,7 @@ import {
 } from './character-format';
 import { FeatureInline } from './feature-inline';
 import { FeatureRunLeaf } from './feature-run-leaf';
-import { ParagraphItem, ParagraphItemOwner, isDirectInlineFeatureItem } from './paragraph-item';
+import { ItemContentRevision, ParagraphItem, ParagraphItemOwner } from './paragraph-item';
 export { ParagraphItem, ParagraphItemOwner } from './paragraph-item';
 import { EntityType } from './entity-type';
 import { elementChildren, isWml, textContent, wmlAttr, wmlElement, xmlSpaceIsPreserve, xmlSpacePreserve } from './wml';
@@ -142,6 +142,17 @@ abstract class WireRunParagraphItem extends ParagraphItem implements CharacterFo
     notifyCharacterFormatMutation(): void {
         this.mutate();
     }
+    /**
+     * Independent wire group carrying a copy of this item's `w:rPr` and run attributes.
+     *
+     * @returns {WireRunGroup} The copied group.
+     * @private
+     */
+    protected cloneWireGroup(): WireRunGroup {
+        const group: WireRunGroup = new WireRunGroup(this.wireGroupValue.extraAttributes);
+        group.hydrateCharacterFormat(this.wireGroupValue.snapshotCharacterFormat());
+        return group;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +179,27 @@ export class Tab extends WireRunParagraphItem {
     constructor(wireGroup?: WireRunGroup) {
         super(wireGroup);
     }
+    /**
+     * Creates a detached copy of this tab.
+     *
+     * @returns {Tab} The copy.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * for (let i = paragraph.items.count - 1; i >= 0; i--) {
+     *     let item = paragraph.items[i];
+     *     if (item instanceof Tab) {
+     *         paragraph.items.add(item.clone());
+     *     }
+     * }
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): Tab {
+        return new Tab(this.cloneWireGroup());
+    }
 }
 
 /**
@@ -189,6 +221,15 @@ export class CarriageReturn extends WireRunParagraphItem {
      */
     constructor(wireGroup?: WireRunGroup) {
         super(wireGroup);
+    }
+    /**
+     * Creates a detached copy of this carriage return.
+     *
+     * @returns {CarriageReturn} The copy.
+     * @private
+     */
+    clone(): CarriageReturn {
+        return new CarriageReturn(this.cloneWireGroup());
     }
 }
 
@@ -240,6 +281,24 @@ export class Symbol extends WireRunParagraphItem {
     set char(value: string) {
         this.mutate();
         this.charValue = value;
+    }
+    /**
+     * Creates a detached copy of this symbol.
+     *
+     * @returns {Symbol} The copy.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let symbol: Symbol = paragraph.appendSymbol('Wingdings', String.fromCharCode(0xF021));
+     * let clonedSymbol: Symbol = symbol.clone();
+     * paragraph.items.add(clonedSymbol);
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): Symbol {
+        return new Symbol(this.fontValue, this.charValue, this.cloneWireGroup());
     }
 }
 
@@ -317,6 +376,24 @@ export class Break extends WireRunParagraphItem {
     get extras(): ReadonlyArray<OpenXmlAttribute> {
         return this.extrasValue;
     }
+    /**
+     * Creates a detached copy of this break.
+     *
+     * @returns {Break} The copy.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let pageBreak: Break = paragraph.appendBreak(BreakType.PageBreak);
+     * let clonedBreak: Break = pageBreak.clone();
+     * paragraph.items.add(clonedBreak);
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): Break {
+        return new Break(this.breakTypeValue, this.clearValue, this.extrasValue.slice(), this.cloneWireGroup());
+    }
 }
 
 /**
@@ -343,6 +420,16 @@ export class FeatureRunParagraphItem extends WireRunParagraphItem {
         this.featureId = featureId;
         this.value = value;
     }
+    /**
+     * Creates a detached copy; the wrapped leaf is cloned when it supports cloning.
+     *
+     * @returns {FeatureRunParagraphItem} The copy.
+     * @private
+     */
+    clone(): FeatureRunParagraphItem {
+        const leaf: FeatureRunLeaf & { clone?: () => FeatureRunLeaf } = this.value;
+        return new FeatureRunParagraphItem(this.featureId, typeof leaf.clone === 'function' ? leaf.clone() : leaf, this.cloneWireGroup());
+    }
 }
 
 /**
@@ -365,57 +452,33 @@ export class OpaqueRunItem extends WireRunParagraphItem {
         this.type = 'opaqueRun';
         this.xml = xml;
     }
-}
-
-/**
- * Feature-owned inline sibling of runs (for example `w:hyperlink`).
- * Storage uses a private tag; public classifiers map to domain types.
- *
- * Concrete feature classes may extend {@link ParagraphItem} directly in a
- * later cut; this wrapper preserves FeatureInline payloads during migration.
- *
- * @private
- */
-export class FeatureInlineParagraphItem extends ParagraphItem {
-    readonly type: 'featureInline';
-    readonly featureId: FeatureId;
-    readonly value: FeatureInline;
     /**
-     *  @private
+     * Creates a detached copy; the preserved XML is immutable and re-used.
      *
-     * @param {FeatureId} featureId - The feature id.
-     * @param {FeatureInline} value - The value.
+     * @returns {OpaqueRunItem} The copy.
+     * @private
      */
-    constructor(featureId: FeatureId, value: FeatureInline) {
-        super();
-        this.type = 'featureInline';
-        this.featureId = featureId;
-        this.value = value;
-    }
-    /**
-     *  @private
-     *
-     * @returns {void} Nothing is returned.
-     */
-    protected onDetached(): void {
-        if (this.value.releaseContent != null) {
-            this.value.releaseContent();
-        }
+    clone(): OpaqueRunItem {
+        return new OpaqueRunItem(this.xml, this.cloneWireGroup());
     }
 }
 
 /**
  * Opaque unmodeled paragraph child preserved for round-trip.
  *
- * @public
+ * @private
  */
 export class OpaqueParagraphItem extends ParagraphItem {
     /**
      * Gets the discriminant of the opaque paragraph item. Always `opaque`.
+     *
+     * @private
      */
     readonly type: 'opaque';
     /**
      * Gets the preserved XML element that is written back unchanged on save.
+     *
+     * @private
      */
     readonly xml: OpenXmlElement;
     /**
@@ -427,6 +490,15 @@ export class OpaqueParagraphItem extends ParagraphItem {
         super();
         this.type = 'opaque';
         this.xml = xml;
+    }
+    /**
+     * Creates a detached copy; the preserved XML is immutable and re-used.
+     *
+     * @returns {OpaqueParagraphItem} The copy.
+     * @private
+     */
+    clone(): OpaqueParagraphItem {
+        return new OpaqueParagraphItem(this.xml);
     }
 }
 
@@ -653,12 +725,18 @@ export class TextRange extends WireRunParagraphItem {
     }
 
     /**
-     * Create an independent copy of this text range.
-     * Text, character formatting, and wire-group state are all cloned.
-     *
-     * The cloned range is detached and has no owner until attached to a paragraph.
+     * Creates the duplicate copy of this text range.
      *
      * @returns {TextRange} Cloned text range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let range: TextRange = paragraph.appendText('Hello');
+     * let clonedTextRange: TextRange = range.clone();
+     * paragraph.items.add(clonedTextRange);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): TextRange {
@@ -1159,6 +1237,19 @@ function buildFieldInstructionMap(items: ReadonlyArray<ParagraphItem>): Map<Para
 }
 
 /**
+ * Whether an item is a modeled inline (bookmark, hyperlink, simple field, marker, ...) that serializes itself.
+ *
+ * @param {ParagraphItem} item - The item.
+ * @returns {boolean} True when the item writes its own element.
+ * @private
+ */
+function isSelfSerializingInline(item: ParagraphItem): item is ParagraphItem & FeatureInline {
+    return !(item instanceof Math) && !(item instanceof WireRunParagraphItem)
+        && !hasRunOpenXml(item) && !isWireRunMember(item)
+        && typeof (item as { toOpenXml?: unknown }).toOpenXml === 'function';
+}
+
+/**
  * Serialize flattened paragraph items, regrouping consecutive wire-run members
  * that share the same {@link WireRunGroup} into physical `w:r` elements.
  * Field and FieldMark items serialize directly.
@@ -1169,8 +1260,37 @@ function buildFieldInstructionMap(items: ReadonlyArray<ParagraphItem>): Map<Para
  * @private
  */
 export function serializeParagraphItems(items: ReadonlyArray<ParagraphItem>): OpenXmlElement[] {
-    const out: OpenXmlElement[] = [];
     const instructionMap: Map<ParagraphItem, boolean> = buildFieldInstructionMap(items);
+    const out: OpenXmlElement[] = [];
+    let at: number = 0;
+    while (at < items.length) {
+        // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
+        const first: ParagraphItem | undefined = items[at];
+        const revisions: ReadonlyArray<ItemContentRevision> = first === undefined ? [] : first.listRevisionsInternal();
+        const revision: ItemContentRevision | undefined = revisions[0];
+        let end: number = at + 1;
+        // Consecutive items that carry the same revision (or none) are serialized together.
+        // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length; not a user-controlled property name
+        let next: ParagraphItem | undefined = items[end];
+        while (next !== undefined && next.listRevisionsInternal()[0] === revision) {
+            end += 1;
+            // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length; not a user-controlled property name
+            next = items[end];
+        }
+        const segment: ReadonlyArray<ParagraphItem> = items.slice(at, end);
+        const serialized: OpenXmlElement[] = serializeItemSegment(segment, instructionMap);
+        if (revision === undefined) {
+            out.push(...serialized);
+        }
+        else {
+            out.push(revision.wrap(serialized));
+        }
+        at = end;
+    }
+    return out;
+}
+function serializeItemSegment(items: ReadonlyArray<ParagraphItem>, instructionMap: Map<ParagraphItem, boolean>): OpenXmlElement[] {
+    const out: OpenXmlElement[] = [];
     let i: number = 0;
     while (i < items.length) {
         // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
@@ -1180,39 +1300,11 @@ export function serializeParagraphItems(items: ReadonlyArray<ParagraphItem>): Op
             continue;
         }
 
-        // Handle FeatureInline items that implement toOpenXml directly
-        // (includes BookmarkStart, BookmarkEnd when they extend ParagraphItem)
-        if (item instanceof FeatureInlineParagraphItem) {
-            out.push(item.value.toOpenXml());
-            i += 1;
-            continue;
-        }
-
-        // Modeled inline items stored directly (inline content controls) serialize themselves.
-        if (isDirectInlineFeatureItem(item)) {
+        // Modeled inline items (bookmarks, hyperlinks, simple fields, markers, ...) serialize themselves.
+        if (isSelfSerializingInline(item)) {
             out.push(item.toOpenXml());
             i += 1;
             continue;
-        }
-
-        // Check if item implements FeatureInline interface directly
-        if (typeof (item as any).toOpenXml === 'function' && !(item instanceof Math)) {
-            const featureItem: any = item as any;
-            // Verify it looks like a bookmark marker
-            if ((item as any).type === 'bookmarkStart' || (item as any).type === 'bookmarkEnd') {
-                // Skip BookmarkEnd with positioning flags (serialize elsewhere, not inside paragraph)
-                if ((item as any).type === 'bookmarkEnd' &&
-                    ((item as any).isAfterParagraphMark === true ||
-                     (item as any).isAfterTableMark === true ||
-                     (item as any).isAfterCellMark === true ||
-                     (item as any).isAfterRowMark === true)) {
-                    i += 1;
-                    continue;
-                }
-                out.push(featureItem.toOpenXml());
-                i += 1;
-                continue;
-            }
         }
 
         if (item instanceof Math) {

@@ -1487,7 +1487,9 @@ export class Clipboard {
                         if (cellStyle) {
                             if ((cellStyle as { whiteSpace: string }).whiteSpace &&
                                 (cellStyle as { whiteSpace: string }).whiteSpace !== 'nowrap') {
-                                cells[j as number].wrap = true;
+                                if ((cellStyle as { whiteSpace: string }).whiteSpace !== 'normal') {
+                                    cells[j as number].wrap = true;
+                                }
                                 delete cellStyle['whiteSpace'];
                                 if (Object.keys(cellStyle).length) {
                                     cells[j as number].style = cellStyle;

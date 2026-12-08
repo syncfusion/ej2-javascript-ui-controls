@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Grid
+
+#### Bug Fixes
+
+- `#I889824` - Resolved an issue where the `Excel Filter` did not correctly filter `DateTime` column values when the entered filter value matched the displayed cell format.
+- `#FB76684` - Resolved a script error that occurred during Grid destruction.
+
 ## 35.2.15 (2026-12-01)
 
 ### Grid

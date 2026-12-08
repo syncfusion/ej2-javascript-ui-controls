@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Datepicker
+
+#### Bug Fixes
+
+- `#I888428` - The issue where the DatePicker popup remained open when focus moved outside the popup using keyboard tab navigation inside a Bootstrap modal has been resolved.
+
 ## 35.2.15 (2026-12-01)
 
 ### DateRangePicker

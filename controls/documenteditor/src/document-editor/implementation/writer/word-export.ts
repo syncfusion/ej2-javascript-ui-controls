@@ -4399,10 +4399,6 @@ export class WordExport {
                     for (let i: number = 0; i < cellLength; i++) {
                         let cell: any = cells[i];
                         let columnIndex: number = cell[columnIndexProperty[this.keywordIndex]];
-                        if (cell.hasOwnProperty(contentControlPropertiesProperty[this.keywordIndex])) {
-                            this.serializeContentControl(writer, cell[contentControlPropertiesProperty[this.keywordIndex]], cell);
-                            continue;
-                        }
                         let cellFormat: any = cell[cellFormatProperty[this.keywordIndex]];
                         if ((columnIndex - prevColIndex) > 0) {
                             let checkIndex: number = i === 0 ? 0 : (prevColIndex + 1);
@@ -4433,6 +4429,10 @@ export class WordExport {
                         this.isVerticalMergeCell = false;
                         this.isBookmarkAtRowEnd = false;
                         prevColIndex = columnIndex;
+                        if (cell.hasOwnProperty(contentControlPropertiesProperty[this.keywordIndex])) {
+                            this.serializeContentControl(writer, cell[contentControlPropertiesProperty[this.keywordIndex]], cell);
+                            continue;
+                        }
                         if (cellFormat[rowSpanProperty[this.keywordIndex]] > 1) {
                             mVerticalMerge.add(columnIndex, cellFormat[rowSpanProperty[this.keywordIndex]]);
                             cellFormats.add(columnIndex, cellFormat);

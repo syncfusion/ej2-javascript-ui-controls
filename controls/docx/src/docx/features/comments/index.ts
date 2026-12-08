@@ -2,6 +2,7 @@ export * from './comment-extensions';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
 import { parseBodyBlocks, serializeBodyBlocks, BodyBlockParseContext } from '../document/body-blocks';
+import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
 import { WordDocument, FeaturePartState } from '../document/document';
 import { FeatureInline } from '../document/feature-inline';
 import { FeatureMultiPackagePart } from '../document/feature-multi-package-part';
@@ -9,7 +10,6 @@ import { FeatureRunLeaf } from '../document/feature-run-leaf';
 import { CharacterFormatSnapshot } from '../document/character-format';
 import { BlockContent, Paragraph } from '../document/paragraph';
 import {
-    FeatureInlineParagraphItem,
     FeatureRunParagraphItem,
     ParagraphItem,
     Owner,
@@ -208,7 +208,7 @@ function kindForRelationshipType(type: string): boolean {
  *
  * @public
  */
-export class CommentRangeStart implements FeatureInline {
+export class CommentRangeStart extends ParagraphItem implements FeatureInline {
     /**
      * `w:commentRangeStart/@w:id` shared with the Comments part entry and end marker.
      *
@@ -221,15 +221,8 @@ export class CommentRangeStart implements FeatureInline {
      * @param {number} commentId - The comment id.
      */
     constructor(commentId: number) {
+        super();
         this.commentId = commentId;
-    }
-    /**
-     *  @private
-     *
-     * @returns {void} Nothing is returned.
-     */
-    releaseContent(): void {
-        return;
     }
     /**
      *  @private
@@ -239,13 +232,22 @@ export class CommentRangeStart implements FeatureInline {
     toOpenXml(): OpenXmlElement {
         return wmlElement('commentRangeStart', { attributes: [wmlAttr('id', String(this.commentId))] });
     }
+    /**
+     * Creates a detached copy of this marker.
+     *
+     * @returns {CommentRangeStart} The copy.
+     * @private
+     */
+    clone(): CommentRangeStart {
+        return new CommentRangeStart(this.commentId);
+    }
 }
 /**
  * Comment range end marker (`w:commentRangeEnd`).
  *
  * @public
  */
-export class CommentRangeEnd implements FeatureInline {
+export class CommentRangeEnd extends ParagraphItem implements FeatureInline {
     /**
      * `w:commentRangeEnd/@w:id` shared with the Comments part entry and start marker.
      *
@@ -258,15 +260,8 @@ export class CommentRangeEnd implements FeatureInline {
      * @param {number} commentId - The comment id.
      */
     constructor(commentId: number) {
+        super();
         this.commentId = commentId;
-    }
-    /**
-     *  @private
-     *
-     * @returns {void} Nothing is returned.
-     */
-    releaseContent(): void {
-        return;
     }
     /**
      *  @private
@@ -275,6 +270,15 @@ export class CommentRangeEnd implements FeatureInline {
      */
     toOpenXml(): OpenXmlElement {
         return wmlElement('commentRangeEnd', { attributes: [wmlAttr('id', String(this.commentId))] });
+    }
+    /**
+     * Creates a detached copy of this marker.
+     *
+     * @returns {CommentRangeEnd} The copy.
+     * @private
+     */
+    clone(): CommentRangeEnd {
+        return new CommentRangeEnd(this.commentId);
     }
 }
 /**
@@ -385,7 +389,7 @@ export class CommentAnchor {
  *
  * @private
  */
-export class Comment implements FeatureInline {
+export class Comment extends ParagraphItem implements FeatureInline {
     private readonly WordDocument: WordDocument;
     private readonly id: number;
     /**
@@ -400,6 +404,7 @@ export class Comment implements FeatureInline {
      * @param {number} commentId - The comment id.
      */
     constructor(WordDocument: WordDocument, commentId: number) {
+        super();
         this.WordDocument = WordDocument;
         this.id = commentId;
     }
@@ -490,6 +495,17 @@ export class Comment implements FeatureInline {
         this.referenceRunFormatting = formattingFromWireGroup(group);
     }
     /**
+     * Creates a detached copy bound to the same document and comment id.
+     *
+     * @returns {Comment} The copy.
+     * @private
+     */
+    clone(): Comment {
+        const copy: Comment = new Comment(this.WordDocument, this.id);
+        copy.referenceRunFormatting = this.referenceRunFormatting;
+        return copy;
+    }
+    /**
      * Default character style for newly authored elevated references.
      *
      * @returns {void} Nothing is returned.
@@ -499,14 +515,6 @@ export class Comment implements FeatureInline {
         if (this.referenceRunFormatting === undefined) {
             this.referenceRunFormatting = emptyReferenceRunFormatting(COMMENT_REFERENCE_STYLE_ID);
         }
-    }
-    /**
-     *  @private
-     *
-     * @returns {void} Nothing is returned.
-     */
-    releaseContent(): void {
-        return;
     }
     /**
      * @returns {OpenXmlElement} The result.
@@ -678,14 +686,12 @@ function allocateCommentId(entries: ReadonlyArray<CommentEntry>, WordDocument: W
 }
 function collectCommentIdsInParagraph(paragraph: Paragraph, used: Set<number>): void {
     for (const inline of paragraph.items) {
-        if (inline instanceof FeatureInlineParagraphItem) {
-            if (
-                inline.value instanceof CommentRangeStart ||
-                inline.value instanceof CommentRangeEnd ||
-                inline.value instanceof Comment
-            ) {
-                used.add(inline.value.commentId);
-            }
+        if (
+            inline instanceof CommentRangeStart ||
+            inline instanceof CommentRangeEnd ||
+            inline instanceof Comment
+        ) {
+            used.add(inline.commentId);
             continue;
         }
         if (
@@ -745,7 +751,7 @@ function elevateCommentReferencesInParagraph(
         comment.captureReferenceRunFormatting(item.wireGroup);
         elevatedIds.add(commentId);
         changed = true;
-        nextItems.push(new FeatureInlineParagraphItem(COMMENTS, comment));
+        nextItems.push(comment);
     }
     if (!changed) {
         return false;
@@ -776,12 +782,8 @@ export function elevateCommentReferencesInDocument(WordDocument: WordDocument): 
  */
 export function isCommentInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: Comment } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === COMMENTS &&
-        inline.value instanceof Comment
-    );
+): inline is Comment {
+    return inline instanceof Comment;
 }
 /**
  * Comments part linked from the Main WordDocument.
@@ -1188,12 +1190,11 @@ function anchorRunsForReference(
         // TS 3.3 does not narrow ParagraphItem through `(x == null ? undefined : x.type)`.
         if (
             inline === undefined ||
-            !(inline instanceof FeatureInlineParagraphItem) ||
-            !(inline.value instanceof CommentRangeEnd)
+            !(inline instanceof CommentRangeEnd)
         ) {
             continue;
         }
-        if (inline.value.commentId !== commentId) {
+        if (inline.commentId !== commentId) {
             break;
         }
         for (let scan: number = index - 1; scan >= 0; scan -= 1) {
@@ -1201,9 +1202,8 @@ function anchorRunsForReference(
             const candidate: ParagraphItem = content[scan];
             if (
                 candidate === undefined ||
-                !(candidate instanceof FeatureInlineParagraphItem) ||
-                !(candidate.value instanceof CommentRangeStart) ||
-                candidate.value.commentId !== commentId
+                !(candidate instanceof CommentRangeStart) ||
+                candidate.commentId !== commentId
             ) {
                 continue;
             }
@@ -1233,9 +1233,8 @@ function findAnchorsInParagraph(paragraph: Paragraph, catalog: CommentsCollectio
     for (const [index, item] of content.entries()) {
         // TS 3.3 does not narrow ParagraphItem through `(x == null ? undefined : x.type)`.
         if (item !== undefined &&
-            item instanceof FeatureInlineParagraphItem &&
-            item.value instanceof Comment) {
-            const commentId: number = item.value.commentId;
+            item instanceof Comment) {
+            const commentId: number = item.commentId;
             const entry: CommentEntry = catalog.entryFor(commentId);
             const reference: CommentReference = new CommentReference(commentId);
             found.push(
@@ -1271,16 +1270,13 @@ function findAnchorsInParagraph(paragraph: Paragraph, catalog: CommentsCollectio
     return found;
 }
 function removeRangeMarkers(paragraph: Paragraph, commentId: number): void {
-    const toRemove: FeatureInline[] = [];
+    const toRemove: Array<ParagraphItem & FeatureInline> = [];
     for (const inline of paragraph.items) {
-        if (!(inline instanceof FeatureInlineParagraphItem)) {
-            continue;
-        }
         if (
-            (inline.value instanceof CommentRangeStart || inline.value instanceof CommentRangeEnd) &&
-            inline.value.commentId === commentId
+            (inline instanceof CommentRangeStart || inline instanceof CommentRangeEnd) &&
+            inline.commentId === commentId
         ) {
-            toRemove.push(inline.value);
+            toRemove.push(inline);
         }
     }
     for (const marker of toRemove) {
@@ -1289,9 +1285,9 @@ function removeRangeMarkers(paragraph: Paragraph, commentId: number): void {
 }
 function removeReferenceRun(paragraph: Paragraph, reference: CommentReference): void {
     for (const inline of paragraph.items) {
-        if (inline instanceof FeatureInlineParagraphItem && inline.value instanceof Comment) {
-            if (inline.value.commentId === reference.commentId) {
-                paragraph.removeFeatureInline(inline.value);
+        if (inline instanceof Comment) {
+            if (inline.commentId === reference.commentId) {
+                paragraph.removeFeatureInline(inline);
                 return;
             }
             continue;
@@ -1330,6 +1326,7 @@ export function registerCommentsFeature(): void {
     }
     registered = true;
     registerFeature({ id: COMMENTS });
+    registerParagraphElementClassifier((item: ParagraphItem): ParagraphElementType | undefined => (item instanceof Comment || item instanceof CommentRangeStart || item instanceof CommentRangeEnd ? 'comment' : undefined));
     registerFeatureMultiPartHandler({
         featureId: COMMENTS,
         relationshipTypes: COMMENTS_RELATIONSHIP_TYPES,
@@ -1882,12 +1879,8 @@ export function removeComment(WordDocument: WordDocument, paragraph: Paragraph, 
  */
 export function isCommentRangeStartInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: CommentRangeStart } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === COMMENTS &&
-        inline.value instanceof CommentRangeStart
-    );
+): inline is CommentRangeStart {
+    return inline instanceof CommentRangeStart;
 }
 /**
  * Whether paragraph inline content is a modeled comment range end from this module.
@@ -1898,12 +1891,8 @@ export function isCommentRangeStartInline(
  */
 export function isCommentRangeEndInline(
     inline: ParagraphItem
-): inline is FeatureInlineParagraphItem & { value: CommentRangeEnd } {
-    return (
-        inline instanceof FeatureInlineParagraphItem &&
-        inline.featureId === COMMENTS &&
-        inline.value instanceof CommentRangeEnd
-    );
+): inline is CommentRangeEnd {
+    return inline instanceof CommentRangeEnd;
 }
 /**
  * Whether a paragraph item is a residual modeled comment reference featureRun.

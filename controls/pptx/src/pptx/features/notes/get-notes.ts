@@ -14,6 +14,7 @@ import { arrayAt } from '../../core/util/es5-compat';
  */
 import { PackagePartAccess } from '../../core/package/package-part-access';
 import { Slide } from '../../core/slideimplementation/slide';
+import { Presentation } from '../../core/package/presentation';
 import { NOTES_SLIDE_REL_TYPE } from './constants';
 import { NotesSlide, NotesMutationOptions, notesAutoPersist } from './notes-slide';
 import { PackageRelationship } from '../../core/package/relationships';
@@ -47,7 +48,8 @@ export function getNotes(slide: Slide, access: PackagePartAccess, options: Notes
         if (targetPartName === undefined) {
             continue;
         }
-        return new NotesSlide(targetPartName, access, capturedOptions, (): number => slide.slideNumberValue());
+        return new NotesSlide(targetPartName, access, capturedOptions, (): number => slide.slideNumberValue(),
+                              (): Presentation | undefined => slide.getPresentation());
 
     }
     return undefined;

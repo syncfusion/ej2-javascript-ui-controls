@@ -36,4 +36,22 @@ export interface FileManagerWebMcpSettingsModel {
      */
     exposedTo?: string[];
 
+    /**
+     * When true, raw file-list reads may be registered and executed.
+     * Default false. File Manager has no separate raw-read tool today.
+     *
+     * @default false
+     */
+    allowRawDataRead?: boolean;
+
+    /**
+     * Host approval delegate. Used when a tool sets `requiresConfirmation`
+     * or the `beforeWebMcpToolExecute` handler sets `showConfirmationDialog`.
+     * Returning false cancels the call with `[USER_CANCELLED]`.
+     * Not serialized. The host assigns the function after the control is created.
+     *
+     * @default null
+     */
+    approvalHandler?: (toolName: string, args: object) => Promise<boolean>;
+
 }

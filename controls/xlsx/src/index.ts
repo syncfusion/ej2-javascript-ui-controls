@@ -83,6 +83,16 @@ export {
   PivotTables,
 } from './xlsx/pivot/pivot-types';
 export {
+  Sparklines,
+  Sparkline,
+  SparklineEmptyCells,
+  SparklineGroup,
+  SparklineGroups,
+  SparklineType,
+  SparklineVerticalAxis,
+  SparklineVerticalAxisOptions,
+} from './xlsx/worksheet/sparklines';
+export {
   TextBox,
   TextBoxHorizontalAlignment,
   TextBoxVerticalAlignment,

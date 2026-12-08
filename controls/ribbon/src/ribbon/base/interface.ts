@@ -1,5 +1,6 @@
-import { BaseEventArgs } from '@syncfusion/ej2-base';
+import { BaseEventArgs, EmitType } from '@syncfusion/ej2-base';
 import { RibbonCollectionModel, RibbonGalleryItemModel, RibbonGroupButtonItemModel, RibbonGroupModel, RibbonItemModel, RibbonTooltipModel } from '../models';
+import { RibbonWebMcpSettingsModel } from '../models/webmcp-settings-model';
 
 /**
  * Defines the layout types of ribbon.
@@ -421,4 +422,119 @@ export interface KeyTipDataType {
  */
 export interface KeyTipElements {
     [key: string]: object
+}
+
+/**
+ * Defines the event arguments for the `beforeWebMcpToolExecute` event.
+ * Provides access to the tool name and its input arguments before execution,
+ * and allows the application to inspect, modify, or cancel the operation.
+ *
+ */
+export interface WebMcpToolExecuteEventArgs {
+    /**
+     * Specifies whether the tool execution should be cancelled.
+     * Set to `true` to prevent the tool from executing.
+     */
+    cancel?: boolean;
+    /**
+     * Specifies the name of the WebMCP tool being executed (the registered, prefixed name).
+     */
+    toolName?: string;
+    /**
+     * Specifies the arguments passed to the tool.
+     * The shape of this object matches the tool's `inputSchema` as defined in the tool registry.
+     */
+    toolArgs?: object;
+    /**
+     * Set to `true` to display a confirmation dialog to the user before the tool executes.
+     * Execution proceeds only if the user confirms.
+     */
+    showConfirmationDialog?: boolean;
+    /**
+     * Specifies a custom response message to send back to the AI when tool execution is cancelled,
+     * either by setting `cancel` to `true` or when the user dismisses the confirmation dialog.
+     * When not provided, a default cancellation message is sent to the AI.
+     */
+    cancellationResponse?: string;
+}
+
+/**
+ * Defines the structure of a WebMCP tool, including its name, description,
+ * and input/output JSON schemas used for tool registration and execution.
+ *
+ */
+export interface WebMcpTool {
+    /**
+     * The unique identifier name of the WebMCP tool (camelCase, no underscore).
+     */
+    name: string;
+    /**
+     * A description of the tool's functionality and purpose.
+     */
+    description: string;
+    /**
+     * The JSON schema object that defines the expected input parameters for the tool.
+     */
+    inputSchema: object;
+    /**
+     * The JSON schema object that defines the structure of the tool's output response.
+     */
+    outputSchema: object;
+    /**
+     * Annotations object containing metadata about the tool (e.g., readOnlyHint flag).
+     */
+    annotations: object;
+    /**
+     * A function that executes the tool's logic when invoked.
+     */
+    execute?: Function;
+}
+
+/**
+ * Defines the result returned by a WebMCP tool execution,
+ * containing the response content array and an optional error flag.
+ *
+ * @hidden
+ */
+export interface WebMcpToolResponse {
+    /**
+     * The content array containing the response with type and text fields.
+     */
+    content: { type: string; text: string }[];
+    /**
+     * Specifies whether the response represents an error condition.
+     */
+    isError?: boolean;
+}
+
+/**
+ * Interface for dialog options.
+ *
+ * @hidden
+ */
+export interface DialogOptions {
+    header: string;
+    content: string | HTMLElement;
+    buttons: object[];
+    dialogName: string;
+    open?: EmitType<Object>;
+    close?: EmitType<Object>;
+}
+
+/**
+ * Interface for dialog event arguments.
+ */
+export interface DialogEventArgs {
+    message: string;
+}
+
+/**
+ * @hidden
+ */
+export interface IRibbon {
+    enableWebMcp: boolean;
+    webMcpSettings: RibbonWebMcpSettingsModel;
+    beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
+    webmcpribbonModule: any; // Using any to avoid circular dependency
+    getWebMcpTools(toolNames?: string[]): WebMcpTool[];
 }

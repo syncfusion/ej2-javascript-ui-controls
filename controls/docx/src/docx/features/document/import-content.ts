@@ -13,7 +13,7 @@ import { isWml, wmlAttr } from './wml';
 import { stylesFor, styleCollectionFor, Style, ParagraphStyle, StyleCollection, parseDocxStyle, DocxStyle } from '../styles/index';
 import { numberingFor, NumberingPart, AbstractNumbering, parseAbstractNumbering } from '../numbering/index';
 import { picturesInParagraph } from '../images/index';
-import { remapImportedHyperlinks } from '../hyperlinks/index';
+import { remapImportedHyperlinks } from '../fields/index';
 import { copySectionHeaderFooterParts } from '../headers-footers/index';
 import { PageSetup, SectionBreakCode } from '../sections/index';
 import { isTableBlock, Table } from '../tables/index';
@@ -99,10 +99,17 @@ function withoutRsid(element: OpenXmlElement): OpenXmlElement {
 }
 
 function withStyleIdentity(
-    element: OpenXmlElement, styleId: string, name: string | undefined, basedOn: string | undefined | null
+    element: OpenXmlElement, styleId: string, name: string | undefined, basedOn: string | undefined | null,
+    asCustom: boolean = false
 ): OpenXmlElement {
-    const attributes: OpenXmlAttribute[] = element.attributes.map((a: OpenXmlAttribute): OpenXmlAttribute =>
+    let attributes: OpenXmlAttribute[] = element.attributes.map((a: OpenXmlAttribute): OpenXmlAttribute =>
         a.localName === 'styleId' ? { ...a, value: styleId } : a);
+    if (asCustom) {
+        // A renamed conflict copy is a user style: never the default of its type (Normal, Heading 1 ...).
+        attributes = attributes.filter((a: OpenXmlAttribute): boolean =>
+            a.localName !== 'default' && a.localName !== 'customStyle');
+        attributes.push(wmlAttr('customStyle', '1'));
+    }
     const children: OpenXmlChild[] = [];
     for (const child of element.children) {
         if (child.kind === 'element' && isWml(child, 'name') && name !== undefined) {
@@ -191,7 +198,7 @@ class StyleMapper {
                 // One shared suffix keeps the id and the name recognisably paired; a counter would collide
                 // with styles from earlier imports.
                 const suffix: string = '_' + this.uniqueId();
-                return this.copy(source, match.styleId + suffix, name + suffix);
+                return this.copy(source, match.styleId + suffix, name + suffix, true);
             }
             return match.styleId;
         }
@@ -216,13 +223,13 @@ class StyleMapper {
         return Date.now().toString(36) + Math.random().toString(36).substring(2);
     }
 
-    private copy(source: Style, id: string, name: string | undefined): string {
+    private copy(source: Style, id: string, name: string | undefined, asCustom: boolean = false): string {
         // Register before resolving the base style so a base cycle terminates.
         this.cache.set(source.type + ':' + source.styleId, id);
         const baseId: string | undefined = source.basedOnId;
         const mappedBase: string | undefined = baseId === undefined ? undefined : this.map(source.type as StyleKind, baseId);
         const element: OpenXmlElement = withStyleIdentity(
-            source.toDocxStyle().serialize(), id, name, baseId === undefined ? null : mappedBase);
+            source.toDocxStyle().serialize(), id, name, baseId === undefined ? null : mappedBase, asCustom);
         const shell: DocxStyle | undefined = parseDocxStyle(element);
         if (shell !== undefined) {
             this.destStyles.addStyle(shell);
@@ -641,7 +648,7 @@ function cloneDocument(source: WordDocument): WordDocument {
     copy.viewSetup.zoomType = source.viewSetup.zoomType;
     copy.viewSetup.zoomPercent = source.viewSetup.zoomPercent;
     copy.defaultTabStop = source.defaultTabStop;
-    copy.trackRevisions = source.trackRevisions;
+    copy.trackChanges = source.trackChanges;
     // Built-in (core + extended) and custom properties.
     const from: ReturnType<typeof propertiesFor> = propertiesFor(source);
     const to: ReturnType<typeof propertiesFor> = propertiesFor(copy);

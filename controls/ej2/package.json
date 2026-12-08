@@ -68,7 +68,6 @@
 		"@syncfusion/ej2-svg-base": "*",
 		"@syncfusion/ej2-treegrid": "*",
 		"@syncfusion/ej2-treemap": "*",
-		"@syncfusion/ej2-workflow-designer": "*",
 		"@syncfusion/ej2-xlsx": "*",
 		"@syncfusion/ej2-xlsx-renderer": "*",
 		"gulp-replace": "^1.1.4"

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### RichTextEditor
+
+#### Bug Fixes
+
+- `#FB76705` - Now, the Arrow Up and Arrow Down keys function correctly within table cells in the Rich Text Editor.
+
+- `#FB76703` - Now, pasting content no longer removes empty elements from the Rich Text Editor.
+
+- `#FB76701` - Now, empty `tr` elements are properly removed from the Rich Text Editor, preventing script errors when hovering over tables.
+
 ## 35.2.15 (2026-12-01)
 
 ### RichTextEditor

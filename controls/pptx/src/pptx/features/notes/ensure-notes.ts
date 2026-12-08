@@ -21,6 +21,7 @@ import { PackagePartAccess } from '../../core/package/package-part-access';
 import { PackageRelationship } from '../../core/package/relationships';
 import { relativeTarget } from '../../core/package/paths';
 import { Slide } from '../../core/slideimplementation/slide';
+import { Presentation } from '../../core/package/presentation';
 import { InvalidPackageError, PackageLimitError } from '../../core/security/errors';
 import { PackagePart } from '../../core/package/package-model';
 import { OoxmlElement } from '../../core/xml/dom';
@@ -99,7 +100,8 @@ export function ensureNotes(slide: Slide, access: PackagePartAccess, options: No
         targetMode: 'Internal',
         targetPartName: slide.partName
     }]);
-    return new NotesSlide(notesPartName, access, capturedOptions, (): number => slide.slideNumberValue());
+    return new NotesSlide(notesPartName, access, capturedOptions, (): number => slide.slideNumberValue(),
+                          (): Presentation | undefined => slide.getPresentation());
 }
 
 /**

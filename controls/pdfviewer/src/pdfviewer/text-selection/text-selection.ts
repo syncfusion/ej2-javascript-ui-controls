@@ -689,7 +689,14 @@ export class TextSelection {
                 this.applySpanForSelection();
             }
             if (this.pdfViewer.linkAnnotationModule) {
-                this.pdfViewer.linkAnnotationModule.modifyZindexForTextSelection(this.pdfViewerBase.currentPageNumber - 1, false);
+                let lowerPageValue: number = this.pdfViewerBase.currentPageNumber - 3;
+                lowerPageValue = (lowerPageValue < 0) ? 0 : lowerPageValue;
+                let higherPageValue: number = this.pdfViewerBase.currentPageNumber + 1;
+                higherPageValue = (higherPageValue < (this.pdfViewerBase.pageCount - 1)) ? higherPageValue :
+                    (this.pdfViewerBase.pageCount - 1);
+                for (let pageIndex: number = lowerPageValue; pageIndex <= higherPageValue; pageIndex++) {
+                    this.pdfViewer.linkAnnotationModule.modifyZindexForTextSelection(pageIndex, false);
+                }
             }
             if (this.isTextSearched && (this.pdfViewer.contextMenuSettings.contextMenuAction === 'MouseUp' ||
                 ((this.pdfViewer.contextMenuSettings.contextMenuAction === 'None' ||

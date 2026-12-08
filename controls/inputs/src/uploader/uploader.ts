@@ -1241,7 +1241,7 @@ export class Uploader extends Component<HTMLInputElement> implements INotifyProp
             readyToUploadMessage: 'Ready to upload', abort: 'Abort', remove: 'Remove', cancel: 'Cancel', delete: 'Delete file',
             pauseUpload: 'File upload paused', pause: 'Pause', resume: 'Resume', retry: 'Retry',
             fileUploadCancel: 'File upload canceled', invalidFileSelection: 'Invalid files selected', totalFiles: 'Total files',
-            size: 'Size'
+            size: 'Size', uploader: 'Uploader'
         };
         this.l10n = new L10n('uploader', this.localeText, this.locale);
         this.preLocaleObj = getValue('currentLocale', this.l10n);
@@ -1367,7 +1367,9 @@ export class Uploader extends Component<HTMLInputElement> implements INotifyProp
         } else {
             this.browseButton.appendChild(this.buttons.browse);
         }
-        this.element.setAttribute('aria-label', 'Uploader');
+        if (!this.element.hasAttribute('aria-label')) {
+            this.element.setAttribute('aria-label', this.localizedTexts('uploader'));
+        }
     }
 
     private renderActionButtons(): void {

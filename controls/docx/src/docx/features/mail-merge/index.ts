@@ -2,13 +2,14 @@ import { DocxError } from '../../core/errors/docx-error';
 import { WordDocument, FeaturePartState } from '../document/document';
 import { FeatureMultiPackagePart } from '../document/feature-multi-package-part';
 import { elementChildren, isWml } from '../document/wml';
-import { partByName, relationshipsForPart, OpcPackage, PackagePart } from '../../core/opc/package';
+import { partByName, relationshipsForPart, withRemovedPart, withReplacedPart, withPartRelationships, OpcPackage, PackagePart } from '../../core/opc/package';
 import { resolveInternalTarget, PartName } from '../../core/opc/part-name';
-import { TargetMode } from '../../core/opc/relationships';
+import { TargetMode, OpcRelationship, relationshipsWith } from '../../core/opc/relationships';
 import { featureId, registerFeature, registerFeatureMultiPartHandler } from '../../core/registry/index';
 import { FeatureMultiPartLoadContext } from '../../core/registry/multi-part-handlers';
-import { parseXml, WML_TRANSITIONAL_NAMESPACE, OpenXmlElement } from '../../core/xml/index';
+import { parseXml, serializeXml, WML_TRANSITIONAL_NAMESPACE, OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
+import { MailMerge } from './mail-merge';
 import { OpenXmlAttribute } from '../../core/xml/model';
 const MAIL_MERGE: FeatureId = featureId('mail-merge');
 const utf8Decoder: TextDecoder = new TextDecoder('utf-8');
@@ -211,6 +212,38 @@ export class MailMergeCatalog implements FeatureMultiPackagePart {
         this.recipientCount = recipientCount;
         this.sourceTargets = sourceTargets;
     }
+    private engine: MailMerge | undefined;
+    private removed: boolean = false;
+    /**
+     * Whether `removeData()` was requested (the data source is dropped from the package on save).
+     *
+     * @returns {boolean} The result.
+     * @private
+     */
+    isDataRemoved(): boolean {
+        return this.removed;
+    }
+    /**
+     * Marks the data source for removal: `w:mailMerge` leaves settings.xml and the data-source / recipient
+     * relationships and parts leave the package on save.
+     *
+     * @returns {void}
+     * @private
+     */
+    markDataRemoved(): void {
+        this.removed = true;
+    }
+    /**
+     * @param {WordDocument} document - The owning document.
+     * @returns {MailMerge} The mail merge engine (one per document).
+     * @private
+     */
+    engineFor(document: WordDocument): MailMerge {
+        if (this.engine === undefined) {
+            this.engine = new MailMerge(document, this);
+        }
+        return this.engine;
+    }
     /**
      * Whether `w:mailMerge` is present on the WordDocument Settings part.
      *
@@ -279,7 +312,7 @@ export class MailMergeCatalog implements FeatureMultiPackagePart {
      * @private
      */
     isDirty(): boolean {
-        return false;
+        return this.removed;
     }
     /**
      * @param {OpcPackage} pkg - The pkg.
@@ -288,9 +321,46 @@ export class MailMergeCatalog implements FeatureMultiPackagePart {
      * @private
      */
     applyToPackage(pkg: OpcPackage, mainPartName: PartName): OpcPackage {
-        void mainPartName;
+        if (!this.removed) {
+            return pkg;
+        }
+        return removeMailMergeData(pkg, mainPartName);
+    }
+}
+function removeMailMergeData(pkg: OpcPackage, mainPartName: PartName): OpcPackage {
+    const settingsPart: { readonly name: PartName; readonly data: Uint8Array } =
+        firstRelatedPart(pkg, mainPartName, SETTINGS_RELATIONSHIP_TYPES);
+    if (settingsPart === undefined) {
         return pkg;
     }
+    let next: OpcPackage = pkg;
+    const root: OpenXmlElement = parseXml(utf8Decoder.decode(settingsPart.data));
+    const children: OpenXmlElement['children'] = root.children.filter((child: OpenXmlElement['children'][number]): boolean =>
+        !(child.kind === 'element' && isWml(child, 'mailMerge')));
+    if (children.length !== root.children.length) {
+        const rewritten: OpenXmlElement = { ...root, children };
+        next = withReplacedPart(next, settingsPart.name, new TextEncoder().encode(serializeXml(rewritten)));
+    }
+    const dropTypes: string[] = DATA_SOURCE_RELATIONSHIP_TYPES.concat(RECIPIENT_DATA_RELATIONSHIP_TYPES);
+    const rels: ReadonlyArray<OpcRelationship> = relationshipsForPart(next, settingsPart.name).items;
+    const kept: OpcRelationship[] = [];
+    const dropped: OpcRelationship[] = [];
+    for (const rel of rels) {
+        (dropTypes.indexOf(rel.type) === -1 ? kept : dropped).push(rel);
+    }
+    if (dropped.length > 0) {
+        const opaque: ReturnType<typeof relationshipsForPart>['opaque'] = relationshipsForPart(next, settingsPart.name).opaque;
+        next = withPartRelationships(next, settingsPart.name, relationshipsWith(kept, opaque));
+        for (const rel of dropped) {
+            if (rel.targetMode !== TargetMode.External) {
+                const target: PartName = resolveInternalTarget(rel.target, settingsPart.name);
+                if (partByName(next, target) !== undefined) {
+                    next = withRemovedPart(next, target);
+                }
+            }
+        }
+    }
+    return next;
 }
 function loadMailMerge(pkg: OpcPackage, mainPartName: PartName): MailMergeCatalog {
     const settingsPart: { readonly name: PartName; readonly data: Uint8Array } = firstRelatedPart(
@@ -350,12 +420,16 @@ export function registerMailMergeFeature(): void {
     });
 }
 Object.defineProperty(WordDocument.prototype, 'mailMerge', {
-    get(this: WordDocument): MailMergeCatalog {
+    get(this: WordDocument): MailMerge {
         const part: FeaturePartState = this.featurePart(MAIL_MERGE);
         if (part === undefined || !(part instanceof MailMergeCatalog)) {
             throw new DocxError('feature/not-registered', 'Mail merge catalog was not loaded; call registerMailMergeFeature() before WordDocument.open');
         }
-        return part;
+        return part.engineFor(this);
     }
 });
+export { MailMerge, MappedFieldCollection, MailMergeSettings, MailMergeCallback } from './mail-merge';
+export { MailMergeDataTable, MailMergeRecord } from './data/mail-merge-data-table';
+export { MergeFieldEventArgs, MergeImageFieldEventArgs, BeforeClearFieldEventArgs, BeforeClearGroupFieldEventArgs, MailMergeValue } from './events/event-args';
+export { MailMergeException } from './errors';
 registerMailMergeFeature();

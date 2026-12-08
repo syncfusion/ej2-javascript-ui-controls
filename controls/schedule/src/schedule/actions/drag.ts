@@ -14,6 +14,8 @@ import * as util from '../base/util';
 import { NavigationDirection, View } from '../base/type';
 
 const MINUTES_PER_DAY: number = 1440;
+const EXACT_MIN_INTERVAL: number = 30;
+const EXACT_YEAR_MIN_INTERVAL: number = 1440;
 
 /**
  * Schedule events drag actions
@@ -48,7 +50,9 @@ export class DragAndDrop extends ActionBase {
     private eleTop: number = 0;
     private distanceUptoCursor: number = 0;
     private isExactDayDrag: boolean = false;
+    private isExactAllDay: boolean = false;
     private isExactIntervalSnap: boolean = false;
+    private isExactAnchorSnap: boolean = false;
     private exactGrabMs: number = 0;
     private exactCloneOffset: number = 0;
 
@@ -249,6 +253,7 @@ export class DragAndDrop extends ActionBase {
                     dragObj.intDestroy((e as DragEventArgs).event as MouseEvent & TouchEvent);
                 }
                 this.isExactDayDrag = false;
+                this.isExactAllDay = false;
                 this.isExactIntervalSnap = false;
                 this.isMultiSelect = false;
                 this.multiData = [];
@@ -262,14 +267,30 @@ export class DragAndDrop extends ActionBase {
             this.actionObj.start = eventObj[this.parent.eventFields.startTime] as Date;
             this.actionObj.end = eventObj[this.parent.eventFields.endTime] as Date;
             this.actionObj.groupIndex = parseInt(this.actionObj.element.getAttribute('data-group-index') || '0', 10);
-            this.isExactDayDrag = this.parent.eventBase.isExactDayCellView();
+            // An all-day event has no time of day: it moves by whole days (months in grouped Timeline year) like in Slot mode
+            this.isExactAllDay = !!eventObj[this.parent.eventFields.isAllDay];
+            this.isExactDayDrag = this.parent.eventBase.isExactDayCellView() && !this.isExactAllDay;
             this.exactCloneOffset = 0;
             // Exact mode places the start from the cursor with minute precision unless the application sets its own interval
-            const isExactCursor: boolean = this.isExactDayDrag || this.parent.eventBase.isExactGroupedYear();
+            // Grouped Timeline year cells are months: an all-day event follows the cursor by whole days there, keeping its duration
+            const isExactCursor: boolean = this.isExactAllDay ? this.parent.eventBase.isExactGroupedYear() :
+                (this.isExactDayDrag || this.parent.eventBase.isExactGroupedYear());
+            // A timed event in Exact mode never snaps finer than 30 minutes: a pixel can be several minutes wide, so a finer
+            // interval cannot be followed consistently across views. A larger application interval is kept.
+            const isTimedExact: boolean = isExactCursor && !this.isExactAllDay;
             const isMinutePlacement: boolean = isExactCursor && !isIntervalSet;
-            this.isExactIntervalSnap = isExactCursor && (isMinutePlacement || dragEventArgs.interval > 0);
+            this.isExactIntervalSnap = isExactCursor && (isTimedExact || isMinutePlacement || dragEventArgs.interval > 0);
             this.exactGrabMs = isExactCursor ? this.getExactGrabOffset((e as DragEventArgs).event.pageX) : 0;
-            this.actionObj.interval = isMinutePlacement ? 1 : dragEventArgs.interval;
+            // a grouped Timeline year cell is a month, so a timed event moves by whole days there
+            const minInterval: number = this.parent.eventBase.isExactGroupedYear() ? EXACT_YEAR_MIN_INTERVAL : EXACT_MIN_INTERVAL;
+            this.actionObj.interval = isTimedExact ? Math.max(minInterval, isIntervalSet ? dragEventArgs.interval : 0) :
+                (isMinutePlacement ? 1 : dragEventArgs.interval);
+            // the default interval and intervals of a day or more keep the time of the event; a smaller configured interval snaps to the clock
+            this.isExactAnchorSnap = isTimedExact;
+            if (this.isExactAllDay && isExactCursor) {
+                this.actionObj.interval = MINUTES_PER_DAY;
+                this.isExactIntervalSnap = true;
+            }
             this.actionObj.navigation = dragEventArgs.navigation;
             this.actionObj.scroll = dragEventArgs.scroll;
             this.enableCurrentViewDrag = dragArgs.dragWithinRange && !dragArgs.navigation.enable && this.parent.allowMultiDrag;
@@ -1121,9 +1142,14 @@ export class DragAndDrop extends ActionBase {
                 startTimeDiff -= new Date(this.startTime).getMonth();
                 startTimeDiff += startTime.getMonth();
             }
+            // Exact mode: a timed event moves by the exact difference of the snapped start, like the single drag; all-day events keep the day steps
+            const exactDiff: number = this.isExactIntervalSnap && !this.isExactAllDay && this.parent.eventBase.isExactDayCellView() ?
+                (event[this.parent.eventFields.startTime] as Date).getTime() -
+                (this.actionObj.event[this.parent.eventFields.startTime] as Date).getTime() : null;
             for (let index: number = 0; index < this.multiData.length; index++) {
-                this.updatedData[parseInt(index.toString(), 10)] =
-                    this.updateMultipleVerticalDate(this.multiData[parseInt(index.toString(), 10)], startTimeDiff);
+                const data: Record<string, any> = this.multiData[parseInt(index.toString(), 10)];
+                this.updatedData[parseInt(index.toString(), 10)] = exactDiff !== null && !data[this.parent.eventFields.isAllDay] ?
+                    this.updateMultipleExactDate(data, exactDiff) : this.updateMultipleVerticalDate(data, startTimeDiff);
                 if (this.parent.currentView === 'TimelineYear') {
                     this.dynamicYearlyEventsRendering(this.updatedData[parseInt(index.toString(), 10)]);
                 } else {
@@ -1160,6 +1186,16 @@ export class DragAndDrop extends ActionBase {
         const lastDay: number = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
         target.setTime(new Date(target.getFullYear(), target.getMonth(), Math.min(original.getDate(), lastDay),
                                 original.getHours(), original.getMinutes(), original.getSeconds(), original.getMilliseconds()).getTime());
+    }
+
+    private updateMultipleExactDate(data: Record<string, any>, timeDifference: number): Record<string, any> {
+        const eventObj: Record<string, any> = extend({}, data, null, true) as Record<string, any>;
+        const start: Date = new Date((eventObj[this.parent.eventFields.startTime] as Date).getTime() + timeDifference);
+        const duration: number = (eventObj[this.parent.eventFields.endTime] as Date).getTime() -
+            (eventObj[this.parent.eventFields.startTime] as Date).getTime();
+        eventObj[this.parent.eventFields.startTime] = start;
+        eventObj[this.parent.eventFields.endTime] = new Date(start.getTime() + duration);
+        return eventObj;
     }
 
     private updateMultipleVerticalDate(data: Record<string, any>, timeDifference: number): Record<string, any> {
@@ -1236,9 +1272,15 @@ export class DragAndDrop extends ActionBase {
             start = new Date(pointed.getTime() - this.exactGrabMs);
         }
         const day: Date = util.resetTime(new Date(start.getTime()));
-        const wallMinutes: number = (start.getHours() * 60) + start.getMinutes() + (start.getSeconds() / 60);
-        day.setMinutes(Math.round(wallMinutes / this.actionObj.interval) * this.actionObj.interval);
-        return day;
+        if (this.isExactAllDay) {
+            return day;
+        }
+        if (!this.isExactAnchorSnap) {
+            const wallMinutes: number = (start.getHours() * 60) + start.getMinutes() + (start.getSeconds() / 60);
+            day.setMinutes(Math.round(wallMinutes / this.actionObj.interval) * this.actionObj.interval);
+            return day;
+        }
+        return util.snapToAnchor(start, this.actionObj.event[this.parent.eventFields.startTime] as Date, this.actionObj.interval);
     }
 
     private calculateTimelineTime(e: MouseEvent & TouchEvent): void {

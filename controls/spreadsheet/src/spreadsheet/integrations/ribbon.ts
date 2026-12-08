@@ -27,7 +27,7 @@ import { Button } from '@syncfusion/ej2-buttons';
 import { ColorPicker as RibbonColorPicker } from './color-picker';
 import { Dialog } from '../services';
 import { BeforeOpenEventArgs } from '@syncfusion/ej2-popups';
-import { insertDesignChart, removeDesignChart, isMouseMove, ExtendedSpreadsheet } from '../common/index';
+import { insertDesignChart, removeDesignChart, isMouseMove, ExtendedSpreadsheet, getBottomOffset, getRightIdx } from '../common/index';
 import { LocalizedFormatActionArgs, refreshRibbonIcons, ChartTheme, setCFRule } from '../../workbook/common/index';
 import { findToolDlg, localizedFormatAction, convertToDefaultFormat, isImported, ExtendedNoteModel } from '../../workbook/index';
 import { ExtendedThreadedCommentModel, ThreadedCommentModel } from '../../workbook/common/index';
@@ -1728,7 +1728,13 @@ export class Ribbon {
                     this.ddbBeforeClose(args);
                 }
             },
-            close: (): void => { this.ddbClose(); }
+            close: (): void => {
+                if (this.isMouseClose) {
+                    this.ddbClose();
+                } else {
+                    focus(this.bordersDdb.element);
+                }
+            }
         });
         this.bordersDdb.createElement = this.parent.createElement;
         this.bordersDdb.appendTo(this.parent.createElement('button', { id: id + '_borders', attrs: { 'type': 'button' } }));
@@ -1932,6 +1938,7 @@ export class Ribbon {
             bordersMenu.setProperties({ 'items': bordersMenu.items }, true);
             return;
         }
+        this.isMouseClose = !!args.event && (args.event as Event).type !== 'keyup';
         this.bordersDdb.toggle();
         this.parent.showSpinner();
         switch (args.item.id) {
@@ -2046,7 +2053,9 @@ export class Ribbon {
     private pendingNoteFocus: boolean = false;
     private isMouseClose: boolean = false;
     private ddbBeforeClose(args: { event?: Event }): void {
-        this.isMouseClose = !!args.event && (args.event as MouseEvent).type !== 'keydown';
+        if (args.event) {
+            this.isMouseClose = (args.event as MouseEvent).type !== 'keydown';
+        }
     }
     private ddbClose(): void {
         if (this.isMouseClose) { this.focusSheet(); }
@@ -3354,15 +3363,15 @@ export class Ribbon {
             case parentId + '_freezepanes':
                 indexes = getCellIndexes(sheet.topLeftCell);
                 selectCell = sheet.frozenRows || sheet.frozenColumns ? indexes : getCellIndexes(sheet.activeCell);
-                this.parent.notify(freeze, { row: selectCell[0] - indexes[0], column: selectCell[1] - indexes[1], triggerEvent: true });
+                this.applyFreezePane(sheet, selectCell[0] - indexes[0], selectCell[1] - indexes[1]);
                 break;
             case parentId + '_freezerows':
-                this.parent.notify(freeze, { row: sheet.frozenRows ? 0 : getCellIndexes(
-                    sheet.activeCell)[0] - getCellIndexes(sheet.topLeftCell)[0], column: sheet.frozenColumns, triggerEvent: true });
+                this.applyFreezePane(sheet, sheet.frozenRows ? 0 : getCellIndexes(
+                    sheet.activeCell)[0] - getCellIndexes(sheet.topLeftCell)[0], sheet.frozenColumns);
                 break;
             case parentId + '_freezecolumns':
-                this.parent.notify(freeze, {  row: sheet.frozenRows, column: sheet.frozenColumns ? 0 : getCellIndexes(
-                    sheet.activeCell)[1] - getCellIndexes(sheet.topLeftCell)[1], triggerEvent: true });
+                this.applyFreezePane(sheet, sheet.frozenRows, sheet.frozenColumns ? 0 : getCellIndexes(
+                    sheet.activeCell)[1] - getCellIndexes(sheet.topLeftCell)[1]);
                 break;
             case parentId + '_protectworkbook':
                 if (this.parent.password.length > 0 || this.parent.hashValue) {
@@ -3392,6 +3401,51 @@ export class Ribbon {
                 this.focusSheet();
             }
         }
+    }
+
+    private applyFreezePane(sheet: SheetModel, row: number, column: number): void {
+        if (!sheet || (sheet.frozenRows === row && sheet.frozenColumns === column) || (row < 0 || column < 0)) {
+            this.focusSheet();
+        } else {
+            if (!sheet.frozenRows && !sheet.frozenColumns && (row || column)) {
+                const topLeftIdx: number[] = getCellIndexes(sheet.topLeftCell);
+                const bottomIdx: number = getBottomOffset(this.parent, topLeftIdx[0]).index;
+                const rightIdx: number = getRightIdx(this.parent, topLeftIdx[1]);
+                if (row > bottomIdx - topLeftIdx[0] || column > rightIdx - topLeftIdx[1]) {
+                    this.showFreezePaneAlert();
+                    return;
+                }
+            }
+            this.parent.notify(freeze, { row: row, column: column, triggerEvent: true });
+        }
+    }
+
+    private showFreezePaneAlert(): void {
+        const dialogInst: Dialog = this.parent.serviceLocator.getService(dialog) as Dialog;
+        dialogInst.show({
+            width: 400, isModal: true, showCloseIcon: true,
+            cssClass: 'e-freeze-pane-alert-dlg', enableRtl: this.parent.enableRtl,
+            content: (this.parent.serviceLocator.getService(locale) as L10n).getConstant('FreezePaneAlert'),
+            beforeOpen: (args: BeforeOpenEventArgs): void => {
+                const dlgArgs: DialogBeforeOpenEventArgs = {
+                    dialogName: 'FreezePaneAlertDialog',
+                    element: args.element, target: args.target, cancel: args.cancel
+                };
+                this.parent.trigger('dialogBeforeOpen', dlgArgs);
+                if (dlgArgs.cancel) {
+                    args.cancel = true;
+                } else {
+                    focus(this.parent.element);
+                }
+            },
+            buttons: [{
+                buttonModel: { content: (this.parent.serviceLocator.getService(locale) as L10n).getConstant('Ok'), isPrimary: true },
+                click: (): void => {
+                    dialogInst.hide();
+                    this.focusSheet();
+                }
+            }]
+        }, false);
     }
 
     private toggleRibbonItems(args: { props: 'Headers' | 'GridLines' | 'Protect' | 'Protectworkbook', activeTab?: number }): void {

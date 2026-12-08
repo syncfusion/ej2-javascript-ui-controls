@@ -1,7 +1,6 @@
 import { DetachedObjectError } from '../../core/errors/docx-error';
 import { ParagraphItem, ParagraphItemOwner } from './paragraph-item';
 import {
-    FeatureInlineParagraphItem,
     FeatureRunParagraphItem,
     WireRunGroup
 } from './text-range';
@@ -46,6 +45,21 @@ function getFeatureIdForLeaf(leaf: FeatureRunLeaf): FeatureId {
 }
 
 /**
+ * Picture and drawing shapes are {@link ParagraphItem}s but are stored inside a
+ * {@link FeatureRunParagraphItem} wrapper, exactly as before they inherited it.
+ *
+ * @param {ParagraphItem} item - The item.
+ * @returns {boolean} True when the item must be wrapped for storage.
+ * @private
+ */
+function isWrappedLeafType(item: ParagraphItem): boolean {
+    const type: unknown = (item as { type?: unknown }).type;
+    return typeof (item as { toOpenXml?: unknown }).toOpenXml === 'function'
+        && (type === EntityType.Picture || type === EntityType.Shape || type === EntityType.AutoShape
+            || type === EntityType.GroupShape || type === EntityType.ChildShape || type === EntityType.ChildGroupShape);
+}
+
+/**
  * Project internal feature wrappers to public leaf objects when the leaf
  * exposes a numeric {@link EntityType} discriminant (e.g. Picture).
  * Storage and serialize stay on the wrapper.
@@ -56,12 +70,6 @@ function getFeatureIdForLeaf(leaf: FeatureRunLeaf): FeatureId {
  */
 function projectPublicItem(item: ParagraphItem): ParagraphItem {
     if (item instanceof FeatureRunParagraphItem) {
-        const value: { type?: unknown; entityType?: unknown; } = item.value as { type?: unknown; entityType?: unknown };
-        if (value != null && (typeof value.type === 'number' || typeof value.entityType === 'number')) {
-            return value as ParagraphItem;
-        }
-    }
-    if (item instanceof FeatureInlineParagraphItem) {
         const value: { type?: unknown; entityType?: unknown; } = item.value as { type?: unknown; entityType?: unknown };
         if (value != null && (typeof value.type === 'number' || typeof value.entityType === 'number')) {
             return value as ParagraphItem;
@@ -190,10 +198,10 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         // Check if item is a FeatureRunLeaf that needs wrapping
         // FeatureRunLeaf has toOpenXml() but is not a ParagraphItem
         let wrappedItem: ParagraphItem;
-        if (item instanceof FeatureRunParagraphItem || item instanceof FeatureInlineParagraphItem) {
+        if (item instanceof FeatureRunParagraphItem) {
             // Already wrapped, use as-is
             wrappedItem = item;
-        } else if (item instanceof ParagraphItem) {
+        } else if (item instanceof ParagraphItem && !isWrappedLeafType(item)) {
             // Already a ParagraphItem, use as-is
             wrappedItem = item as ParagraphItem;
         } else if (typeof (item as { toOpenXml?: unknown }).toOpenXml === 'function') {
@@ -487,6 +495,20 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
      */
     addFromParse(item: ParagraphItem): void {
         this.items.push(item);
+        item.attach(this.host);
+        this.rebuildIndexProperties();
+    }
+
+    /**
+     * @param {number} index - Insert position.
+     * @param {ParagraphItem} item - The item.
+     * @returns {void} Nothing is returned.
+     *  Insert during parse without assertMutable.
+     *
+     * @private
+     */
+    insertFromParse(index: number, item: ParagraphItem): void {
+        this.items.splice(index, 0, item);
         item.attach(this.host);
         this.rebuildIndexProperties();
     }

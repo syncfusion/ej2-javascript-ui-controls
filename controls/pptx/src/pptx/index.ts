@@ -22,7 +22,7 @@ export {
     PictureResolvedRelationshipSnapshot, PictureResolvedSnapshot, PictureStretchSnapshot,
     PictureTileAlignment, PictureTileFlip, PictureTileSnapshot
 } from './worker/picture-render-snapshot';
-export { BackgroundFill, DirectSlideBackground, DateTimeFormatType, HeaderFooter, HeadersFooters, HyperlinkView, LayoutSlide, MasterSlide, PictureBackgroundFill, PresentationSection, Section, SectionCollection,
+export { BackgroundFill, DirectSlideBackground, DateTimeFormatType, HeaderFooter, HeadersFooters, SlideTransition, TransitionEffect, TransitionEffectOption, TransitionSpeed, HyperlinkView, LayoutSlide, MasterSlide, PictureBackgroundFill, PresentationSection, Section, SectionCollection,
     ResolvedSlideBackground, Slide, OFFICE_REL_ATTR_NS, PML_NS, ShapeType, ST_SLIDE_ID_MAX_EXCLUSIVE,
     ST_SLIDE_ID_MIN } from './core/presentation/index';
 export { AutoShapeType, DML_NS, DEFAULT_AUTO_SHAPE_BOUNDS, DEFAULT_TEXT_BOX_BOUNDS, DEFAULT_TEXT_BOX_NAME,

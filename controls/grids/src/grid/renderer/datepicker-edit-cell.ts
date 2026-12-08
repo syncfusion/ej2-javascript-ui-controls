@@ -27,8 +27,8 @@ export class DatePickerEditCell extends EditCellBase implements IEditCell {
         if (args.column.editType === 'datepickeredit') {
             this.obj = new DatePicker(
                 extend(
-                    dateanddatetimerender(args, this.parent.editSettings.mode, this.parent.enableRtl, this.parent.cssClass, this),
-                    args.column.edit.params));
+                    dateanddatetimerender(args, this.parent.editSettings.mode, this.parent.enableRtl, this.parent.cssClass,
+                                          this, this.parent), args.column.edit.params));
             if (this.isMaskModuleInjected) {
                 DatePicker.Inject(MaskedDateTime);
                 this.isMaskModuleInjected = false;
@@ -36,8 +36,8 @@ export class DatePickerEditCell extends EditCellBase implements IEditCell {
         }
         if (args.column.editType === 'datetimepickeredit') {
             this.obj = new DateTimePicker(
-                extend(dateanddatetimerender(args, this.parent.editSettings.mode, this.parent.enableRtl, this.parent.cssClass, this),
-                       args.column.edit.params));
+                extend(dateanddatetimerender(args, this.parent.editSettings.mode, this.parent.enableRtl, this.parent.cssClass, this,
+                                             this.parent), args.column.edit.params));
         }
         this.obj.isAngular = isAngularMatContainer(this.parent);
         this.obj.appendTo(args.element as HTMLElement);
@@ -48,9 +48,10 @@ export class DatePickerEditCell extends EditCellBase implements IEditCell {
 function dateanddatetimerender(args: {
     rowData: Object, element: Element, column: Column, type: string, row: HTMLElement,
     requestType: string
-}, mode: string, rtl: boolean, css: string, datePickerEditCell?: DatePickerEditCell): Object {
+}, mode: string, rtl: boolean, css: string, datePickerEditCell?: DatePickerEditCell, parent?: IGrid): Object {
     const isInline: boolean = mode !== 'Dialog';
-    const format: string = getCustomDateFormat(args.column.format, args.column.type);
+    const format: string = getCustomDateFormat(args.column.format, args.column.type) ||
+        (parent['isFromGantt'] ? null : (args.column.format as string));
     let value: Date = getObject(args.column.field, args.rowData);
     value = value ? new Date(value) : null;
     return {

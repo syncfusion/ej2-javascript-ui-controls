@@ -12,7 +12,7 @@ import { beginAction, FilterOptions, BeforeFilterEventArgs, FilterEventArgs, Cle
 import { isFilterHidden, isNumber, DateFormatCheckArgs, checkDateFormat, isDateTime, dateToInt, getFormatFromType } from '../../workbook/index';
 import { getComponent, EventHandler, isUndefined, isNullOrUndefined, Browser, KeyboardEventArgs, removeClass, IntlBase, cldrData, getNumberDependable, defaultCurrencyCode } from '@syncfusion/ej2-base';
 import { L10n, detach, classList, getNumericObject } from '@syncfusion/ej2-base';
-import { Internationalization } from '@syncfusion/ej2-base';
+import { Internationalization, extend } from '@syncfusion/ej2-base';
 import { Dialog } from '../services';
 import { refreshFilterCellsOnResize, ICellRenderer, updateWrapCell, isTouchStart } from '../common/index';
 import { IFilterArgs, PredicateModel, ExcelFilterBase, beforeFltrcMenuOpen, CheckBoxFilterBase, getUid } from '@syncfusion/ej2-grids';
@@ -412,7 +412,7 @@ export class Filter {
      * @returns {void} - Removes all the filter related collections for the active sheet.
      */
     private removeFilter(sheetIdx: number, isCut?: boolean, preventRefresh?: boolean, clearAction?: boolean): void {
-        const filterOption: { range: number[], allowHeaderFilter?: boolean } = this.filterRange.get(sheetIdx);
+        const filterOption: { range: number[], allowHeaderFilter?: boolean, useFilterRange?: boolean } = this.filterRange.get(sheetIdx);
         const range: number[] = filterOption.range.slice();
         const allowHeaderFilter: boolean = filterOption.allowHeaderFilter;
         const rangeAddr: string = getRangeAddress(range);
@@ -424,6 +424,13 @@ export class Filter {
                 return;
             }
             delete (args.eventArgs as { cancel: boolean }).cancel;
+            const activePredicates: PredicateModel[] = this.filterCollection.get(sheetIdx);
+            if (!clearAction && activePredicates && activePredicates.length) {
+                const undoArgs: { [key: string]: Object } = args.eventArgs as { [key: string]: Object };
+                undoArgs.previousPredicates = activePredicates.map((predicate: PredicateModel): PredicateModel => extend({}, predicate));
+                undoArgs.useFilterRange = filterOption.useFilterRange;
+                undoArgs.allowHeaderFilter = allowHeaderFilter;
+            }
         }
         if (this.filterCollection.get(sheetIdx).length || preventRefresh) {
             if (this.filterCollection.get(sheetIdx).length && (clearAction && !isCut)) {
@@ -2622,11 +2629,46 @@ export class Filter {
                 }
             }
         } else if (args.modelType === 'Column') {
+            if (args.filterRange) {
+                const count: number = args.model.length;
+                const filterColl: PredicateModel[] = this.filterCollection.get(sheetIdx) || [];
+                filterColl.forEach((predicate: PredicateModel) => {
+                    const colIdx: number = getColIndex(predicate.field);
+                    if (args.index <= colIdx) {
+                        predicate.field = getColumnHeaderText(colIdx + count + 1);
+                    }
+                });
+                if (args.filterPredicates) {
+                    args.filterPredicates.forEach((predicate: PredicateModel) => {
+                        filterColl.push(Object.assign({}, predicate));
+                    });
+                }
+                this.filterCollection.set(sheetIdx, filterColl);
+                this.filterRange.set(sheetIdx, {
+                    useFilterRange: args.filterRange.useFilterRange,
+                    range: args.filterRange.range.slice(),
+                    allowHeaderFilter: args.filterRange.allowHeaderFilter
+                });
+                if (this.parent.sortCollection) {
+                    this.parent.sortCollection.forEach((sortCollection: SortCollectionModel) => {
+                        if (sortCollection.sheetIndex === sheetIdx && args.index <= sortCollection.columnIndex) {
+                            sortCollection.columnIndex += count;
+                        }
+                    });
+                }
+                if (sheetIdx === this.parent.activeSheetIndex) {
+                    if (filterColl.length) {
+                        this.reapplyFilterHandler(true, true);
+                        args.skipRefresh = true;
+                    } else {
+                        this.refreshFilterRange(undefined, false, sheetIdx);
+                    }
+                }
+                return;
+            }
             if (this.filterRange.size && this.filterRange.has(sheetIdx)) {
                 const range: number[] = this.filterRange.get(sheetIdx).range;
-                const isDeletedColumnRestore: boolean = !!(args.filterPredicates && args.filterPredicates.length);
-                if (this.isFilterCell(sheetIdx, range[0], args.index) || args.index < range[1] ||
-                    (isDeletedColumnRestore && args.index === range[3] + 1)) {
+                if (this.isFilterCell(sheetIdx, range[0], args.index) || args.index < range[1]) {
                     range[3] += args.model.length;
                     if (args.index <= range[1]) {
                         range[1] += args.model.length;
@@ -2643,16 +2685,6 @@ export class Filter {
                                 sortCollection.columnIndex += args.model.length;
                             }
                         });
-                    }
-                    if (isDeletedColumnRestore) {
-                        const filterColl: PredicateModel[] = this.filterCollection.get(sheetIdx);
-                        args.filterPredicates.forEach((predicate: PredicateModel) => {
-                            filterColl.push(Object.assign({}, predicate));
-                        });
-                        if (sheetIdx === this.parent.activeSheetIndex) {
-                            this.reapplyFilterHandler(true, true);
-                            args.skipRefresh = true;
-                        }
                     }
                 }
             }
@@ -2710,19 +2742,27 @@ export class Filter {
         if (args.modelType === 'Column') {
             const sheetIdx: number = this.parent.activeSheetIndex;
             if (this.filterRange.size && this.filterRange.has(sheetIdx)) {
-                let isChanged: boolean = true;
-                const range: number[] = this.filterRange.get(sheetIdx).range;
-                if (args.start >= range[1] && args.end <= range[3]) { // in between
-                    range[3] -= args.end - args.start + 1;
-                }
-                else if (args.start < range[1] && args.end < range[1]) { // before
-                    range[1] -= args.end - args.start + 1;
-                    range[3] -= args.end - args.start + 1;
-                } else if (args.start < range[1] && args.end > range[1] && args.end < range[3]) { // from before to inbetween
-                    range[1] = args.start;
-                    range[3] -= args.end - args.start + 1;
-                } else {
-                    isChanged = false;
+                const filterOption: { useFilterRange: boolean, range: number[], allowHeaderFilter?: boolean } =
+                    this.filterRange.get(sheetIdx);
+                const range: number[] = filterOption.range;
+                const count: number = args.end - args.start + 1;
+                const isChanged: boolean = args.start <= range[3];
+                if (isChanged) {
+                    args.deletedFilterRange = {
+                        useFilterRange: filterOption.useFilterRange, range: range.slice(),
+                        allowHeaderFilter: filterOption.allowHeaderFilter
+                    };
+                    if (args.start <= range[1] && args.end >= range[3]) {
+                        const predicates: PredicateModel[] = this.filterCollection.get(sheetIdx);
+                        if (predicates && predicates.length) {
+                            args.deletedPredicates = predicates.map((predicate: PredicateModel) => Object.assign({}, predicate));
+                        }
+                        this.removeFilter(sheetIdx, true, true);
+                        args.refreshSheet = true;
+                        return;
+                    }
+                    range[3] = range[3] > args.end ? range[3] - count : args.start - 1;
+                    range[1] = range[1] > args.end ? range[1] - count : Math.min(range[1], args.start);
                 }
                 if (isChanged) {
                     const filterCollection: PredicateModel[] = this.filterCollection.get(sheetIdx);

@@ -1936,6 +1936,9 @@ export class FormDesigner {
         }
         if (!isPrint) {
             element.appendChild(spanElement);
+            const hasFieldValue: boolean = !isNullOrUndefined(signatureField.value) && signatureField.value !== '';
+            const isFieldHidden: boolean = (signatureField.visibility as string) === 'hidden';
+            spanElement.style.visibility = (hasFieldValue || isFieldHidden) ? 'hidden' : 'visible';
         }
         this.updateSignatureSettings(this.pdfViewer.initialFieldSettings as InitialFieldSettings, this.isInitialField);
         this.updateSignInitialFieldProperties(signatureField, (signatureField as InitialFieldSettings).isInitialField,

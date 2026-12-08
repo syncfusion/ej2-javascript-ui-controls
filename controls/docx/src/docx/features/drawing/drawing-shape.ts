@@ -69,6 +69,44 @@ class ShapeTextBoxBody extends Body {
     ) {
         super(document, items);
         this.hostShape = hostShape;
+        // The base constructor attached the paragraphs before the host shape existed, so
+        // document-owned indexes (bookmarks) could not resolve a document; attach again now.
+        this.rebindToDocument();
+    }
+    /**
+     * Re-attaches the paragraphs when the host shape can resolve its document, so document-owned
+     * indexes register their items.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    rebindToDocument(): void {
+        try {
+            this.setOwningDocument(this.hostShape.internalOwningDocument());
+        } catch (e) {
+            // Shape not anchored yet; bindAnchoringParagraph retries.
+        }
+    }
+    /**
+     * Paragraph that anchors the hosting shape (document-order key for owned indexes).
+     *
+     * @returns {Paragraph | undefined} The anchoring paragraph.
+     * @private
+     */
+    anchorParagraph(): Paragraph | undefined {
+        return this.hostShape.getAnchoringParagraph();
+    }
+    /**
+     * @returns {number} Position of the hosting shape among the anchoring paragraph items.
+     * @private
+     */
+    anchorItemIndex(): number {
+        const anchor: Paragraph | undefined = this.hostShape.getAnchoringParagraph();
+        if (anchor === undefined) {
+            return -1;
+        }
+        return anchor.items.toArray().findIndex((item: ParagraphItem) =>
+            item === (this.hostShape as unknown) || (item as { value?: unknown }).value === this.hostShape);
     }
     /**
      * @param {ReadonlyArray<BlockContent>} blocks - The blocks.
@@ -372,7 +410,8 @@ export function tableOwnsParagraph(table: TableFeature, target: Paragraph): bool
  *
  * @private
  */
-export class DrawingShape implements FeatureRunLeaf, FillFormatOwner, LineFormatOwner, WrapFormatOwner, TextFrameOwner {
+export class DrawingShape extends ParagraphItem
+    implements FeatureRunLeaf, FillFormatOwner, LineFormatOwner, WrapFormatOwner, TextFrameOwner {
     private residual: OpenXmlElement;
     private encodingValue: DrawingEncoding;
     private dirtyMode: DirtyMode;
@@ -468,6 +507,7 @@ export class DrawingShape implements FeatureRunLeaf, FillFormatOwner, LineFormat
      * @private
      */
     constructor(encodingOrInit: DrawingEncoding | DrawingShapeInit, element?: OpenXmlElement) {
+        super();
         if (typeof encodingOrInit === 'string') {
             if (element === undefined) {
                 throw new TypeError('DrawingShape residual element is required');
@@ -2502,6 +2542,28 @@ export class DrawingShape implements FeatureRunLeaf, FillFormatOwner, LineFormat
      */
     bindAnchoringParagraph(paragraph: Paragraph | undefined): void {
         this.anchoringParagraph = paragraph;
+        if (paragraph !== undefined && this.encodingValue !== 'vml' && this.isTextBox()) {
+            // Create the story once the document is resolvable so its paragraphs register
+            // with document-owned indexes (bookmarks).
+            let resolvable: boolean = true;
+            try {
+                this.internalOwningDocument();
+            } catch (e) {
+                resolvable = false;
+            }
+            if (resolvable) {
+                if (this.textBodyValue instanceof ShapeTextBoxBody) {
+                    this.textBodyValue.rebindToDocument();
+                } else {
+                    this.textBodyValue = undefined;
+                    // Only materialize a story that has content; an empty txbxContent must stay
+                    // untouched so an unedited shape round-trips byte-identical.
+                    if (this.readTxbxState().blocks.length > 0) {
+                        this.textBody.rawBlocks();
+                    }
+                }
+            }
+        }
     }
     /**
      * Relationship ids referenced by `r:embed` or `r:link` in the preserved subtree.
@@ -2800,6 +2862,11 @@ export class DrawingShape implements FeatureRunLeaf, FillFormatOwner, LineFormat
         if (txbxContentHost === undefined) {
             return host;
         }
+        // An empty source w:txbxContent that was never given content stays untouched so an
+        // unedited text box round-trips byte-identical.
+        if (state.blocks.length === 0 && state.residualTxbxContent !== undefined && state.residualTxbxContent.children.length === 0) {
+            return host;
+        }
         const txbxContent: OpenXmlElement[] = serializeTxbxContentBlocks(
             state.blocks.length > 0 ? state.blocks : emptyTxbxParagraphBlocks()
         );
@@ -2815,7 +2882,31 @@ export class DrawingShape implements FeatureRunLeaf, FillFormatOwner, LineFormat
                 return el;
             })()
         ];
+        this.syncVmlFallbackTxbx(host, txbxContent);
         return host;
+    }
+    /**
+     * Mirrors the text box story into the VML fallback (`v:textbox/w:txbxContent`) of a dual
+     * `mc:AlternateContent` host so both representations stay equal.
+     *
+     * @param {OpenXmlElement} host - The cloned host.
+     * @param {OpenXmlElement[]} txbxContent - The serialized story.
+     * @returns {void} Nothing is returned.
+     */
+    private syncVmlFallbackTxbx(host: OpenXmlElement, txbxContent: OpenXmlElement[]): void {
+        const visit: (node: OpenXmlElement, inVml: boolean) => void = (node: OpenXmlElement, inVml: boolean): void => {
+            const vml: boolean = inVml || (node.namespaceUri === VML_NS && node.localName === 'textbox');
+            if (vml && node.localName === 'txbxContent' && isWml(node, 'txbxContent')) {
+                (node as { children: OpenXmlElement['children'] }).children = txbxContent;
+                return;
+            }
+            for (const child of node.children) {
+                if (child.kind === 'element') {
+                    visit(child, vml);
+                }
+            }
+        };
+        visit(host, false);
     }
     private drawingRoot(): OpenXmlElement | undefined {
         let ts330: any;
@@ -3202,17 +3293,17 @@ export class DrawingShape implements FeatureRunLeaf, FillFormatOwner, LineFormat
     }
 
     /**
-     * Create an independent copy of this drawing shape.
-     *
-     * All properties are cloned independently:
-     * - Geometry, fill, and line properties
-     * - Position, size, rotation, and flip state
-     * - Wrapping and distance properties
-     * - Text box body content (if present) with all nested items
-     *
-     * The cloned shape is detached and ready for attachment or import.
+     * Creates the duplicate copy of this drawing shape.
      *
      * @returns {DrawingShape} Cloned drawing shape.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let shape: Shape = paragraph.appendShape(AutoShapeType.Rectangle, 100, 50);
+     * let clonedShape: DrawingShape = shape.clone();
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): DrawingShape {
@@ -3321,14 +3412,18 @@ export class Shape extends DrawingShape {
     }
 
     /**
-     * Create an independent copy of this shape.
-     *
-     * All properties (geometry, fill, line, position, size, text box content) are cloned independently.
-     * The cloned shape is detached and ready for attachment or import.
-     *
-     * For text-box shapes, nested body items (paragraphs, tables, content controls) are recursively cloned.
+     * Creates the duplicate copy of this shape.
      *
      * @returns {Shape} Cloned shape.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let shape: Shape = paragraph.appendShape(AutoShapeType.Rectangle, 100, 50);
+     * let clonedShape: Shape = shape.clone();
+     * paragraph.items.add(clonedShape);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): Shape {

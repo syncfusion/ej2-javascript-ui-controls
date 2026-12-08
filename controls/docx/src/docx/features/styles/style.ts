@@ -262,6 +262,83 @@ export class DocxStyle {
         }
         return wmlElement('style', { attributes, children: out });
     }
+    /**
+     * Opaque style children (`w:pPr`, `w:rPr`, and other unmodeled elements).
+     *
+     * @returns {ReadonlyArray<OpenXmlElement>} The result.
+     * @private
+     */
+    listOpaqueChildren(): ReadonlyArray<OpenXmlElement> {
+        return this.children;
+    }
+    /**
+     * Replace one opaque child in place (style-definition revision accept/reject).
+     *
+     * @param {OpenXmlElement} previous - The previous.
+     * @param {OpenXmlElement | undefined} next - The next.
+     * @returns {boolean} Whether the child was replaced.
+     * @private
+     */
+    replaceOpaqueChild(previous: OpenXmlElement, next: OpenXmlElement | undefined): boolean {
+        const index: number = this.children.indexOf(previous);
+        if (index >= 0) {
+            if (next === undefined) {
+                this.children.splice(index, 1);
+            }
+            else {
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                this.children[index] = next;
+            }
+            return true;
+        }
+        // Not a direct child: look inside nested elements (for example `w:tblStylePr`).
+        for (let i: number = 0; i < this.children.length; i += 1) {
+            // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+            const rebuilt: OpenXmlElement | undefined = replaceNested(this.children[i]!, previous, next);
+            if (rebuilt !== undefined) {
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                this.children[i] = rebuilt;
+                return true;
+            }
+        }
+        return false;
+    }
+}
+/**
+ * Returns a copy of `node` with `previous` replaced by `next` (or dropped), or `undefined`
+ * when `previous` is not below `node`. Unchanged branches are shared.
+ *
+ * @param {OpenXmlElement} node - The node.
+ * @param {OpenXmlElement} previous - The previous.
+ * @param {OpenXmlElement | undefined} next - The next.
+ * @returns {OpenXmlElement | undefined} The result.
+ */
+function replaceNested(node: OpenXmlElement, previous: OpenXmlElement, next: OpenXmlElement | undefined): OpenXmlElement | undefined {
+    for (let i: number = 0; i < node.children.length; i += 1) {
+        // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+        const child: OpenXmlChild = node.children[i]!;
+        if (child === previous) {
+            const children: OpenXmlChild[] = node.children.slice();
+            if (next === undefined) {
+                children.splice(i, 1);
+            }
+            else {
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                children[i] = next;
+            }
+            return { ...node, children };
+        }
+        if (child.kind === 'element') {
+            const rebuilt: OpenXmlElement | undefined = replaceNested(child, previous, next);
+            if (rebuilt !== undefined) {
+                const children: OpenXmlChild[] = node.children.slice();
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                children[i] = rebuilt;
+                return { ...node, children };
+            }
+        }
+    }
+    return undefined;
 }
 /**
  * Parse a `w:style` element into {@link DocxStyle}. Returns `undefined` when `styleId` is absent.

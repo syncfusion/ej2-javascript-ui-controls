@@ -135,7 +135,9 @@ export class Delete {
             delete args.isAction;
             this.parent.notify(completeAction, actionArgs);
             focus(this.parent.element);
-        } else if (!args.isUndoRedo) {
+        } else if (args.isUndoRedo) {
+            focus(this.parent.element);
+        } else {
             args.isMethod = true;
             this.parent.notify(triggerDataChange, actionArgs);
         }

@@ -8,7 +8,10 @@ export * from './tbl-pr';
 export * from './tc-pr';
 export * from './tr-pr';
 import { DetachedObjectError } from '../../core/errors/docx-error';
+import { Revision } from '../revisions/collection';
 import { parseBodyBlocks, serializeBodyBlocks, BodyBlockParseContext } from '../document/body-blocks';
+import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd, deferredBookmarkEnds, firstParagraphOfBlocks, lastParagraphOfBlocks } from '../bookmarks/index';
+import { ParagraphItem } from '../document/paragraph-item';
 import { WordDocument, Body } from '../document/document';
 import { FeatureBlock } from '../document/feature-block';
 import { Paragraph, BlockContent } from '../document/paragraph';
@@ -272,6 +275,12 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
     private readonly prefixMarkup: OpenXmlElement[];
     private tblPr: OpenXmlElement;
     private tblGrid: OpenXmlElement;
+    /**
+     * Tracked table-grid revisions (`w:tblGridChange`). Kept apart from the table format revisions.
+     *
+     * @private
+     */
+    private trackTblGrid: Revision[] = [];
     private tableRows: TableRow[];
     private documentOwner: WordDocument | undefined;
     private readonly rowsInstance: TableRowCollection<TableRow>;
@@ -279,30 +288,39 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
     private conditionalFormattingDirty: boolean;
 
     /**
+     * Creates a new detached table (one row, one column) bound to `document`.
+     *
+     * @param {WordDocument} document - The owning document.
+     * @public
+     */
+    constructor(document?: WordDocument);
+    /**
      * @param {OpenXmlElement[]} prefixMarkup - The prefix markup.
      * @param {OpenXmlElement} tblPr - The tbl pr.
      * @param {OpenXmlElement} tblGrid - The tbl grid.
      * @param {TableRow[]} rows - The rows.
      * @private
      */
+    constructor(prefixMarkup: OpenXmlElement[], tblPr: OpenXmlElement, tblGrid: OpenXmlElement, rows: TableRow[]);
     constructor(
-        prefixMarkup: OpenXmlElement[],
-        tblPr: OpenXmlElement,
-        tblGrid: OpenXmlElement,
-        /**
-         * Gets or sets the rows.
-         */
-        rows: TableRow[]
+        documentOrPrefix?: WordDocument | OpenXmlElement[],
+        tblPr?: OpenXmlElement,
+        tblGrid?: OpenXmlElement,
+        rows?: TableRow[]
     ) {
         super();
-        this.prefixMarkup = prefixMarkup;
-        this.tblPr = tblPr;
-        this.tblGrid = tblGrid;
-        this.tableRows = rows;
+        this.prefixMarkup = Array.isArray(documentOrPrefix) ? documentOrPrefix : [];
+        this.tblPr = tblPr !== undefined ? tblPr : defaultTblPr();
+        this.tblGrid = tblGrid !== undefined ? tblGrid : defaultTblGrid(1);
+        this.tableRows = rows !== undefined ? rows : [];
         this.documentOwner = undefined;
         this.rowsInstance = new TableRowCollection<TableRow>(this);
         this.tableFormatInstance = new TableFormat(this);
         this.conditionalFormattingDirty = false;
+        if (!Array.isArray(documentOrPrefix)) {
+            this.documentOwner = documentOrPrefix;
+            this.resetCells(1, 1);
+        }
     }
 
     /**
@@ -390,6 +408,23 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
      */
     writeTblPr(next: OpenXmlElement): void {
         this.tblPr = next;
+    }
+
+    /**
+     * @returns {OpenXmlElement} The result.
+     * @private
+     */
+    readTblGrid(): OpenXmlElement {
+        return this.tblGrid;
+    }
+
+    /**
+     * @param {OpenXmlElement} next - The next.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    writeTblGrid(next: OpenXmlElement): void {
+        this.tblGrid = next;
     }
 
     /**
@@ -1579,6 +1614,14 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
         children.push(this.tblGrid);
         for (const row of this.tableRows) {
             children.push(row.toOpenXml());
+            const cells: TableCell[] = row.listCells();
+            const lastCell: TableCell = cells[cells.length - 1];
+            const lastParagraph: Paragraph = lastCell === undefined ? undefined : lastParagraphOfBlocks(lastCell.listBlocks());
+            if (lastParagraph !== undefined) {
+                for (const end of deferredBookmarkEnds(lastParagraph, 'row')) {
+                    children.push(end.toOpenXml());
+                }
+            }
         }
         return wmlElement('tbl', { children: children });
     }
@@ -1748,12 +1791,55 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
     }
 
     /**
-     * Create an independent copy of this table.
-     * All rows, cells, formatting, and grid structure are cloned.
+     * Keeps only the first `count` grid columns of `w:tblGrid` (used after cells were trimmed from a copy).
      *
-     * The cloned table is detached and ready for attachment to a body.
+     * @param {number} count - The number of grid columns to keep.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    truncateGridColumns(count: number): void {
+        const kept: OpenXmlElement[] = [];
+        for (const child of elementChildren(this.tblGrid)) {
+            if (isWml(child, 'gridCol')) {
+                if (kept.length < count) {
+                    kept.push(child);
+                }
+            } else {
+                kept.push(child);
+            }
+        }
+        this.tblGrid = wmlElement('tblGrid', { children: kept });
+    }
+
+    /**
+     * @returns {Revision[]} A copy of the table-grid revisions.
+     * @private
+     */
+    listTrackTblGridInternal(): Revision[] {
+        return this.trackTblGrid.slice();
+    }
+
+    /**
+     * @param {Revision[]} revisions - The table-grid revisions that replace the stored ones; duplicates are dropped.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceTrackTblGridInternal(revisions: Revision[]): void {
+        this.trackTblGrid = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
+    }
+
+    /**
+     * Creates the duplicate copy of this table.
      *
      * @returns {Table} Cloned table.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let table: Table = document.sections[0].body.tables[0];
+     * let clonedTable: Table = table.clone();
+     * document.sections[0].body.items.add(clonedTable);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): Table {
@@ -1777,6 +1863,8 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
 
         // Create the cloned table
         const cloned: Table = new Table(clonedPrefixMarkup, clonedTblPr, clonedTblGrid, clonedRows);
+        cloned.tableFormat.replaceRevisionsInternal(this.tableFormat.listRevisionsInternal());
+        cloned.replaceTrackTblGridInternal(this.trackTblGrid);
 
         // Bind the cloned rows and cells to the new table
         for (const row of clonedRows) {
@@ -2075,17 +2163,28 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
         }
         for (const cell of this.tableCells) {
             children.push(cell.toOpenXml());
+            const lastParagraph: Paragraph = lastParagraphOfBlocks(cell.listBlocks());
+            if (lastParagraph !== undefined) {
+                for (const end of deferredBookmarkEnds(lastParagraph, 'cell')) {
+                    children.push(end.toOpenXml());
+                }
+            }
         }
         return wmlElement('tr', { children: children });
     }
 
     /**
-     * Create an independent copy of this row.
-     * All cells and row formatting are cloned.
-     *
-     * The cloned row is detached and ready for attachment to a table.
+     * Creates the duplicate copy of this table row.
      *
      * @returns {TableRow} Cloned row.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let table: Table = document.sections[0].body.tables[0];
+     * let clonedRow: TableRow = table.rows[0].clone();
+     * table.rows.add(clonedRow);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): TableRow {
@@ -2106,6 +2205,7 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
 
         // Create the cloned row
         const cloned: TableRow = new TableRow(clonedExtras, clonedTrPr, clonedCells);
+        cloned.rowFormat.replaceRevisionsInternal(this.rowFormat.listRevisionsInternal());
 
         return cloned;
     }
@@ -2151,6 +2251,14 @@ export class TableCell extends Body implements CellFormatHost {
      */
     setOwnerRow(row: TableRow | undefined): void {
         this.ownerRowRef = row;
+    }
+
+    /**
+     * @returns {TableRow | undefined} The owning row, when attached.
+     * @private
+     */
+    ownerRowOrUndefined(): TableRow | undefined {
+        return this.ownerRowRef;
     }
 
     /**
@@ -2402,12 +2510,17 @@ export class TableCell extends Body implements CellFormatHost {
     }
 
     /**
-     * Create an independent copy of this cell.
-     * All block content (paragraphs, nested tables) and cell formatting are cloned.
-     *
-     * The cloned cell is detached and ready for attachment to a table row.
+     * Creates the duplicate copy of this table cell.
      *
      * @returns {TableCell} Cloned cell.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let table: Table = document.sections[0].body.tables[0];
+     * let clonedCell: TableCell = table.rows[0].cells[0].clone();
+     * table.rows[0].cells.add(clonedCell);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): TableCell {
@@ -2443,6 +2556,7 @@ export class TableCell extends Body implements CellFormatHost {
         if (clonedTcPr !== undefined) {
             cloned.tcPrValue = clonedTcPr;
         }
+        cloned.cellFormat.replaceRevisionsInternal(this.cellFormat.listRevisionsInternal());
 
         return cloned;
     }
@@ -2577,6 +2691,70 @@ function parseOwningDocument(ctx: BodyBlockParseContext): WordDocument | undefin
     }
 }
 
+
+function insertLeadingMarkers(paragraph: Paragraph, starts: ReadonlyArray<BookmarkStart>): void {
+    let at: number = 0;
+    for (const start of starts) {
+        paragraph.items.insertFromParse(at, start);
+        at += 1;
+    }
+}
+
+function firstParagraphOfRow(row: TableRow): Paragraph | undefined {
+    const cells: TableCell[] = row.listCells();
+    return cells.length === 0 ? undefined : firstParagraphOfBlocks(cells[0].listBlocks());
+}
+
+function lastParagraphOfRow(row: TableRow): Paragraph | undefined {
+    const cells: TableCell[] = row.listCells();
+    return cells.length === 0 ? undefined : lastParagraphOfBlocks(cells[cells.length - 1].listBlocks());
+}
+
+/**
+ * Next-row/first-cell case: an end that sits in the first paragraph of the first cell of a
+ * row, before any renderable item, belongs to the previous row's last paragraph.
+ *
+ * @param {ReadonlyArray<TableRow>} rows - Specifies the table rows.
+ * @returns {void} Nothing is returned.
+ */
+function moveLeadingRowEnds(rows: ReadonlyArray<TableRow>): void {
+    for (let r: number = 1; r < rows.length; r += 1) {
+        // eslint-disable-next-line security/detect-object-injection -- loop counter
+        const first: Paragraph | undefined = firstParagraphOfRow(rows[r]);
+        const target: Paragraph | undefined = lastParagraphOfRow(rows[r - 1]);
+        if (first === undefined || target === undefined) {
+            continue;
+        }
+        const items: ParagraphItem[] = first.items.snapshot();
+        for (const [index, item] of items.entries()) {
+            if (item instanceof BookmarkEnd) {
+                let ownStart: boolean = false;
+                for (let k: number = 0; k < index; k += 1) {
+                    // eslint-disable-next-line security/detect-object-injection -- loop counter
+                    const before: ParagraphItem = items[k];
+                    if (before instanceof BookmarkStart && before.bookmarkId === item.bookmarkId) {
+                        ownStart = true;
+                    }
+                }
+                if (!ownStart) {
+                    first.items.remove(item);
+                    if (index === 0) {
+                        item.isAfterRowMark = true;
+                    } else {
+                        item.isToAddInNextPara = true;
+                    }
+                    target.items.addFromParse(item);
+                    return moveLeadingRowEnds(rows);
+                }
+                continue;
+            }
+            if (!(item instanceof BookmarkStart)) {
+                break;
+            }
+        }
+    }
+}
+
 function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table | undefined {
     let ts332: any;
     if (!isWml(element, 'tbl')) {
@@ -2586,6 +2764,7 @@ function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table 
     let tblPr: OpenXmlElement | undefined;
     let tblGrid: OpenXmlElement | undefined;
     const rows: TableRow[] = [];
+    const pendingStarts: BookmarkStart[] = [];
     const kids: ReadonlyArray<OpenXmlElement> = elementChildren(element);
     for (const child of kids) {
         if (isWml(child, 'tblPr') && tblPr === undefined) {
@@ -2597,13 +2776,43 @@ function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table 
             continue;
         }
         if (isWml(child, 'tr')) {
-            rows.push(parseRow(child, ctx));
+            const row: TableRow = parseRow(child, ctx);
+            const firstParagraph: Paragraph | undefined = firstParagraphOfRow(row);
+            if (firstParagraph !== undefined) {
+                insertLeadingMarkers(firstParagraph, pendingStarts);
+            }
+            pendingStarts.length = 0;
+            rows.push(row);
+            continue;
+        }
+        const boundaryStart: BookmarkStart | undefined = tryParseBookmarkStart(child);
+        if (boundaryStart !== undefined) {
+            pendingStarts.push(boundaryStart);
+            continue;
+        }
+        const boundaryEnd: BookmarkEnd | undefined = tryParseBookmarkEnd(child);
+        if (boundaryEnd !== undefined) {
+            const previousRow: TableRow | undefined = rows[rows.length - 1];
+            const owner: Paragraph | undefined = previousRow === undefined ? undefined : lastParagraphOfRow(previousRow);
+            if (owner !== undefined) {
+                boundaryEnd.isAfterRowMark = true;
+                owner.items.addFromParse(boundaryEnd);
+            }
             continue;
         }
         if (tblPr === undefined) {
             prefix.push(child);
         }
     }
+    if (pendingStarts.length > 0 && rows.length > 0) {
+        const owner: Paragraph | undefined = lastParagraphOfRow(rows[rows.length - 1]);
+        for (const start of pendingStarts) {
+            if (owner !== undefined) {
+                owner.items.addFromParse(start);
+            }
+        }
+    }
+    moveLeadingRowEnds(rows);
     if (tblPr === undefined) {
         tblPr = defaultTblPr();
     }
@@ -2639,6 +2848,7 @@ function parseRow(element: OpenXmlElement, ctx: BodyBlockParseContext): TableRow
     const extras: OpenXmlElement[] = [];
     let trPr: OpenXmlElement | undefined;
     const cells: TableCell[] = [];
+    const pendingStarts: BookmarkStart[] = [];
     const kids: ReadonlyArray<OpenXmlElement> = elementChildren(element);
     for (const child of kids) {
         if (isWml(child, 'trPr') && trPr === undefined) {
@@ -2646,10 +2856,39 @@ function parseRow(element: OpenXmlElement, ctx: BodyBlockParseContext): TableRow
             continue;
         }
         if (isWml(child, 'tc')) {
-            cells.push(parseCell(child, ctx));
+            const cell: TableCell = parseCell(child, ctx);
+            const first: Paragraph | undefined = firstParagraphOfBlocks(cell.listBlocks());
+            if (first !== undefined) {
+                insertLeadingMarkers(first, pendingStarts);
+            }
+            pendingStarts.length = 0;
+            cells.push(cell);
+            continue;
+        }
+        const cellStart: BookmarkStart | undefined = tryParseBookmarkStart(child);
+        if (cellStart !== undefined) {
+            pendingStarts.push(cellStart);
+            continue;
+        }
+        const cellEnd: BookmarkEnd | undefined = tryParseBookmarkEnd(child);
+        if (cellEnd !== undefined) {
+            const previousCell: TableCell | undefined = cells[cells.length - 1];
+            const owner: Paragraph | undefined = previousCell === undefined ? undefined : lastParagraphOfBlocks(previousCell.listBlocks());
+            if (owner !== undefined) {
+                cellEnd.isAfterCellMark = true;
+                owner.items.addFromParse(cellEnd);
+            }
             continue;
         }
         extras.push(child);
+    }
+    if (pendingStarts.length > 0 && cells.length > 0) {
+        const owner: Paragraph | undefined = lastParagraphOfBlocks(cells[cells.length - 1].listBlocks());
+        for (const start of pendingStarts) {
+            if (owner !== undefined) {
+                owner.items.addFromParse(start);
+            }
+        }
     }
     if (cells.length < 1) {
         const paragraph: Paragraph = new Paragraph(undefined);

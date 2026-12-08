@@ -4,7 +4,6 @@ import { InlineContentControl, isBlockContentControl } from '../content-controls
 import {
     Break,
     CarriageReturn,
-    FeatureInlineParagraphItem,
     FeatureRunParagraphItem,
     OpaqueParagraphItem,
     OpaqueRunItem,
@@ -121,7 +120,7 @@ export function resetParagraphElementClassifiersForTests(): void {
 }
 
 function featureIdOf(item: ParagraphItem): FeatureId | undefined {
-    if (item instanceof FeatureRunParagraphItem || item instanceof FeatureInlineParagraphItem) {
+    if (item instanceof FeatureRunParagraphItem) {
         return item.featureId;
     }
     return undefined;

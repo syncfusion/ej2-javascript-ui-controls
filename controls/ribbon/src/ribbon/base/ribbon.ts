@@ -8,9 +8,13 @@ import { ItemOrientation, RibbonItemSize, RibbonItemType, KeyTipDataType } from 
 import { RibbonButton, RibbonComboBox, RibbonCheckBox, RibbonDropDown, RibbonColorPicker, RibbonSplitButton, RibbonGroupButton } from '../items/index';
 import { destroyControl, getCollection, getGroup, getIndex, getItem, getItemElement, updateCommonProperty, updateControlDisabled, isTooltipPresent, getTemplateFunction, createTooltip, destroyTooltip, updateTooltipProp } from './utils';
 import * as constants from './constant';
+import { RibbonWebMcpSettings } from '../models/webmcp-settings';
+import { RibbonWebMcpSettingsModel } from '../models/webmcp-settings-model';
+import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../base/interface';
+import { WebMcpRibbon } from '../integrations/webmcp-ribbon';
 import { RibbonFileMenu, RibbonBackstage, RibbonKeyTip } from '../modules/index';
 import { RibbonTooltipModel } from '../models/ribbon-tooltip-model';
-import { Popup } from '@syncfusion/ej2-popups';
+import { Popup, Dialog } from '@syncfusion/ej2-popups';
 import { BeforeOpenCloseMenuEventArgs, DropDownButton, SplitButton } from '@syncfusion/ej2-splitbuttons';
 import { ColorPicker } from '@syncfusion/ej2-inputs';
 import { CheckBox } from '@syncfusion/ej2-buttons';
@@ -234,6 +238,47 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     @Event()
     public overflowPopupClose: EmitType<OverflowPopupEventArgs>;
     /**
+     * Specifies whether the WebMCP integration is enabled in the component.
+     * When set to `true`, the component provides a set of tools with schemas and execute functions
+     * that allow AI models to perform actions within the component context.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enableWebMcp: boolean;
+    /**
+     * Configures WebMCP registration behaviour including the tool-name prefix (`name`), the tool
+     * selection (`tools`) and the cross-origin host allowlist (`exposedTo`) forwarded to every
+     * `modelContext.registerTool(...)` call.
+     *
+     * @default { name: null, tools: null, exposedTo: null }
+     */
+    @Complex<RibbonWebMcpSettingsModel>({}, RibbonWebMcpSettings)
+    public webMcpSettings: RibbonWebMcpSettingsModel;
+    /**
+     * Triggers before a WebMCP tool execution begins.
+     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
+     * ```html
+     * <div id='MyRibbon'></div>
+     * ```
+     * ```typescript
+     * new Ribbon({
+     *     enableWebMcp: true,
+     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
+     *         if (args.toolName.endsWith('_deleteData')) {
+     *             args.showConfirmationDialog = true;
+     *         }
+     *     }
+     * }, '#MyRibbon');
+     * ```
+     *
+     * @event beforeWebMcpToolExecute
+     */
+    @Event()
+    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
+    /** @hidden */
+    public webmcpRibbonModule: WebMcpRibbon | null;
+    /**
      * The `ribbonButtonModule` is used to create and manipulate buttons in ribbon item.
      */
     public ribbonButtonModule: RibbonButton;
@@ -293,11 +338,18 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
      */
     public ribbonKeyTipModule: RibbonKeyTip;
 
-    private l10n : L10n;
+    public l10n : L10n;
     private itemIndex: number;
     private idIndex: number;
     private isAddRemove: boolean;
     private collapseButton: HTMLElement;
+    // WebMCP specific properties
+    /** @hidden */
+    public isMobile?: boolean;
+    /** @hidden */
+    public enableHtmlSanitizer?: boolean;
+    /** @hidden */
+    public restoreFocus?: () => void;
     private ribbonTempEle: HTMLElement;
     private scrollModule: HScroll;
     private currentControlIndex: number;
@@ -326,6 +378,10 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     public tooltipData: ribbonTooltipData[];
     /** @hidden */
     public isKeytipOpen: boolean;
+    /** @hidden */
+    public dialogObj: Dialog;
+    /** @hidden */
+    public webMcpConfirmSettle: Function;
 
     /**
      * Constructor for creating the widget.
@@ -334,7 +390,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
      * @param  {string|HTMLDivElement} element - Specifies the target element
      */
     constructor(options?: RibbonModel, element?: string | HTMLElement) {
-        Ribbon.Inject(RibbonButton, RibbonCheckBox, RibbonDropDown, RibbonSplitButton, RibbonComboBox, RibbonGroupButton);
+        Ribbon.Inject(RibbonButton, RibbonCheckBox, RibbonDropDown, RibbonSplitButton, RibbonComboBox, RibbonGroupButton, WebMcpRibbon);
         super(options, <string | HTMLElement>element);
     }
 
@@ -366,6 +422,25 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             tab: 'tab',
             shiftTab: 'shift+tab'
         };
+        this.warnIfWebMcpMiconfigured();
+    }
+
+    // preRender (last statement): warn once when settings are configured but the feature is off.
+    // The File Manager source spells this method `warnIfWebMcpMiconfigured`; any private name works.
+    private warnIfWebMcpMiconfigured(): void {
+        const s: RibbonWebMcpSettingsModel = this.webMcpSettings;
+        const isConfigured: boolean =
+            (typeof s.name === 'string' && s.name.length > 0)
+            || (Array.isArray(s.tools) && s.tools.length > 0)
+            || (Array.isArray(s.exposedTo) && s.exposedTo.length > 0);
+        if (isConfigured && !this.enableWebMcp) {
+            // why: a one-time developer warning is the intended output of this branch
+            console.warn(
+                '[Ribbon] `webMcpSettings` is configured but `enableWebMcp` ' +
+                'is `false`. WebMCP tools will NOT be registered. Set ' +
+                '`enableWebMcp: true` and inject `WebMcpRibbon` to enable.'
+            );
+        }
     }
 
     /**
@@ -422,6 +497,13 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         if (this.enableKeyTips) {
             modules.push({ member: 'ribbonKeyTip', args: [this], name: 'RibbonKeyTip' });
         }
+        if (this.enableWebMcp) {
+            modules.push({
+                member: 'webmcpribbon',
+                args: [this],
+                name: 'WebMcpRibbon'
+            });
+        }
         return modules;
     }
 
@@ -462,7 +544,39 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     private initializeLocale(): void {
         this.l10n = new L10n('ribbon', {
             groupOverflow: 'More Group Options',
-            overflow: 'More Options'
+            overflow: 'More Options',
+            // WebMCP Confirmation Dialog
+            'Header-WebMcp-Confirmation': 'AI Action Request',
+            'Button-Yes': 'Yes',
+            'Button-No': 'No',
+            'Content-WebMcp-Confirmation': 'Are you sure you want to: {0}?',
+            'Content-WebMcp-Confirmation-ListTabs': 'List tabs',
+            'Content-WebMcp-Confirmation-ListGroups': 'List groups',
+            'Content-WebMcp-Confirmation-SelectTab': 'Select tab {0}',
+            'Content-WebMcp-Confirmation-ShowTab': 'Show tab {0}',
+            'Content-WebMcp-Confirmation-HideTab': 'Hide tab {0}',
+            'Content-WebMcp-Confirmation-EnableTab': 'Enable tab {0}',
+            'Content-WebMcp-Confirmation-DisableTab': 'Disable tab {0}',
+            'Content-WebMcp-Confirmation-AddGroup': 'Add group {0}',
+            'Content-WebMcp-Confirmation-RemoveGroup': 'Remove group {0}',
+            'Content-WebMcp-Confirmation-ShowGroup': 'Show group {0}',
+            'Content-WebMcp-Confirmation-HideGroup': 'Hide group {0}',
+            'Content-WebMcp-Confirmation-EnableGroup': 'Enable group {0}',
+            'Content-WebMcp-Confirmation-DisableGroup': 'Disable group {0}',
+            'Content-WebMcp-Confirmation-AddItem': 'Add item {0}',
+            'Content-WebMcp-Confirmation-RemoveItem': 'Remove item {0}',
+            'Content-WebMcp-Confirmation-ShowItem': 'Show item {0}',
+            'Content-WebMcp-Confirmation-HideItem': 'Hide item {0}',
+            'Content-WebMcp-Confirmation-EnableItem': 'Enable item {0}',
+            'Content-WebMcp-Confirmation-DisableItem': 'Disable item {0}',
+            'Content-WebMcp-Confirmation-UpdateItem': 'Update item "{0}"',
+            'Content-WebMcp-Confirmation-ClickItem': 'Click item "{0}"',
+            'Content-WebMcp-Confirmation-SwitchLayout': 'Switch to {0} layout',
+            'Content-WebMcp-Confirmation-ToggleMinimize': '{0} the ribbon',
+            'Content-WebMcp-Confirmation-ShowLauncherIcon': '{0} launcher icon for group "{1}"',
+            'Content-WebMcp-Confirmation-UpdateButton': 'Update button "{0}"',
+            'Content-WebMcp-Confirmation-UpdateDropDown': 'Update dropdown "{0}"',
+            'Content-WebMcp-Confirmation-Generic': 'Perform {0} action'
         }, this.locale);
         this.l10n.setLocale(this.locale);
     }
@@ -882,6 +996,15 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
 
     private tabCreated(): void {
         if (!this.hideLayoutSwitcher) { this.addExpandCollapse(); }
+        // Manually initialize WebMCP module if enabled (after tab creation to ensure full initialization)
+        // Prevent multiple WebMCP initializations
+        if (this.enableWebMcp && !this.webmcpRibbonModule) {
+            try {
+                this.webmcpRibbonModule = new WebMcpRibbon(this);
+            } catch (error) {
+                console.error('Failed to initialize WebMcpRibbon:', error);
+            }
+        }
         this.renderInitialTab(this.selectedTab);
     }
 
@@ -2627,7 +2750,9 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                             shrinkColumns[parseInt(i.toString(), 10)].remove();
                         }
                         const groupHeader: HTMLElement = groupContainer.querySelector('#' + group.id + constants.HEADER_ID);
-                        groupHeader.remove();
+                        if (groupHeader) {
+                            groupHeader.remove();
+                        }
                         const groupContent: HTMLElement = groupContainer.querySelector('#' + group.id + constants.CONTENT_ID);
                         groupContent.classList.replace(constants.RIBBON_ROW, constants.RIBBON_COLUMN);
                         groupContent.classList.remove(constants.RIBBON_CONTENT_HEIGHT);
@@ -2889,7 +3014,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
 
     private updateGroupProps(key: string, initialProps: {[key: string]: object}, groupEle: HTMLElement): void {
         // eslint-disable-next-line
-        let groupIndex: number = (initialProps[key] as string[]).indexOf(groupEle.id);        
+        let groupIndex: number = (initialProps[key] as string[]).indexOf(groupEle.id);      
         if (groupIndex !== -1) {
             if (key === 'hiddenGroups') {
                 groupEle.classList.add('e-hidden');
@@ -4785,6 +4910,20 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         EventHandler.remove(document, 'scroll', this.mouseListener);
     }
 
+    /**
+     * Returns the WebMCP tool schemas for the given tool names.
+     * When `toolNames` is omitted, schemas for all available tools are returned.
+     *
+     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
+     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
+     */
+    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
+        if (this.webmcpRibbonModule) {
+            return this.webmcpRibbonModule.getTools(toolNames);
+        }
+        return [];
+    }
+
     public destroy(): void {
         this.keyboardModuleRibbon.destroy();
         this.keyboardModuleRibbon = null;
@@ -4801,6 +4940,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             remove(this.ribbonTempEle);
             this.ribbonTempEle = null;
         }
+        this.webmcpRibbonModule = null;
         super.destroy();
         this.tabObj.destroy();
         this.tabObj = undefined;

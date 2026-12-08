@@ -334,6 +334,7 @@ export class PdfViewerBase {
     private pageLimit: number = 0;
     private previousPage: number = 0;
     private isViewerMouseDown: boolean = false;
+    private hyperlinkSelectionActive: boolean = false;
     private isViewerMouseWheel: boolean = false;
     private scrollPosition: number = 0;
     private scrollLeftPosition: number = 0;
@@ -1303,6 +1304,8 @@ export class PdfViewerBase {
             if (this.clientSideRendering) {
                 if (this.pdfViewer.fileName === null && typeof this.loadedData === 'string') {
                     this.setDocumentName(this.loadedData);
+                } else if (this.pdfViewer.fileName === null) {
+                    this.setFileName();
                 }
             }
             if (this.pdfViewer.downloadFileName) {
@@ -5410,6 +5413,17 @@ export class PdfViewerBase {
                 }
             }
             this.isViewerMouseDown = false;
+            if (this.hyperlinkSelectionActive && this.pdfViewer.linkAnnotationModule && this.pdfViewer.textSelectionModule &&
+                !this.pdfViewer.textSelectionModule.isTextSelection) {
+                let lowerPageIndex: number = this.currentPageNumber - 3;
+                lowerPageIndex = (lowerPageIndex < 0) ? 0 : lowerPageIndex;
+                let higherPageIndex: number = this.currentPageNumber + 1;
+                higherPageIndex = (higherPageIndex < (this.pageCount - 1)) ? higherPageIndex : (this.pageCount - 1);
+                for (let pageIndex: number = lowerPageIndex; pageIndex <= higherPageIndex; pageIndex++) {
+                    this.pdfViewer.linkAnnotationModule.modifyZindexForTextSelection(pageIndex, false);
+                }
+            }
+            this.hyperlinkSelectionActive = false;
         }
     };
 
@@ -6461,6 +6475,19 @@ export class PdfViewerBase {
                 // if ((event.target as HTMLElement).classList.contains('e-pv-hyperlink') && this.pdfViewer.linkAnnotationModule) {
                 // this.pdfViewer.linkAnnotationModule.modifyZindexForHyperlink((event.target as HTMLElement), true);
                 // }
+                const hyperlinkTarget: HTMLElement = event.target as HTMLElement;
+                const hyperlinkDragStarted: boolean = Math.abs(event.clientX - this.mouseLeft) > 3 ||
+                    Math.abs(event.clientY - this.mouseTop) > 3;
+                if (hyperlinkTarget.classList.contains('e-pv-hyperlink') && this.pdfViewer.linkAnnotationModule &&
+                    hyperlinkDragStarted) {
+                    this.hyperlinkSelectionActive = true;
+                    this.pdfViewer.linkAnnotationModule.modifyZindexForHyperlink(hyperlinkTarget, true);
+                    hyperlinkTarget.style.pointerEvents = 'none';
+                    const textUnderLink: Element = document.elementFromPoint(event.clientX, event.clientY);
+                    if (textUnderLink) {
+                        this.pdfViewer.textSelectionModule.textSelectionOnMouseMove(textUnderLink, event.clientX, event.clientY);
+                    }
+                }
                 if (!isIE) {
                     if ((event.target as HTMLElement).className !== 'e-pdfviewer-formFields') { event.preventDefault(); }
                     this.mouseX = event.clientX;
@@ -12992,7 +13019,7 @@ export class PdfViewerBase {
             if (eventTarget.classList.contains('e-pv-text')) {
                 eventTarget.style.cursor = 'text';
             } else if (eventTarget.classList.contains('e-pv-hyperlink')) {
-                eventTarget.style.cursor = 'pointer';
+                eventTarget.style.cursor = this.hyperlinkSelectionActive ? 'text' : 'pointer';
             } else if (this.isPanMode) {
                 if (this.isViewerMouseDown && event.type === 'mousemove') {
                     eventTarget.style.cursor = 'grabbing';

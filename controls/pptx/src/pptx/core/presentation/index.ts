@@ -9,6 +9,7 @@ export { LayoutSlide, LayoutSlideOptions } from '../slideimplementation/layoutsl
 export { MasterSlide, MasterSlideOptions } from '../slideimplementation/masterslide';
 export { HyperlinkView, Slide } from '../slideimplementation/slide';
 export { DateTimeFormatType, HeaderFooter, HeadersFooters } from '../headers-footers/index';
+export { SlideTransition, TransitionEffect, TransitionEffectOption, TransitionSpeed } from '../slide-transition/index';
 
 export { PresentationSection } from './presentation-section';
 export { Section } from './section';

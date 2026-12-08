@@ -1081,6 +1081,7 @@ export namespace Input {
     function createIconEle(iconClass: string, makeElement: createElementParams): HTMLElement {
         const button: HTMLElement = <HTMLElement>makeElement('span', { className: iconClass });
         button.classList.add('e-input-group-icon');
+        button.setAttribute('aria-hidden', 'true');
         return button;
     }
 

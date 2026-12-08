@@ -22,6 +22,29 @@ import { FormFieldsCollection } from '../fields/paragraph-field';
  *
  * @public
  */
+let bodyMutationHook: ((document: WordDocument) => void) | undefined;
+
+/**
+ * Registers the callback run when a body's block list changes (bookmark order cache).
+ *
+ * @param {Function} hook - The hook.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function setBodyMutationHook(hook: (document: WordDocument) => void): void {
+    bodyMutationHook = hook;
+}
+
+function notifyMutation(body: Body): void {
+    if (bodyMutationHook !== undefined) {
+        try {
+            bodyMutationHook(body.owningDocument());
+        } catch (_e) {
+            // detached body: nothing registered
+        }
+    }
+}
+
 export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     private itemList: BlockContent[];
     private readonly itemsInstance: BodyItemCollection;
@@ -29,6 +52,7 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     private section: Section | undefined;
     private document: WordDocument | undefined;
     private formFieldsInstance: FormFieldsCollection | undefined;
+    private hostItemValue: BodyItem | undefined;
 
     /**
      * @param {WordDocument | undefined} document - The document.
@@ -81,10 +105,21 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
-     * Creates a detached copy of this body. Every item is cloned through its own
-     * `clone()` and owned by the returned body.
+     * Creates the duplicate copy of this body.
      *
      * @returns {Body} The cloned body.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let body: Body = document.sections[0].body;
+     * let clonedBody: Body = body.clone();
+     * let target: WordDocument = WordDocument.create();
+     * target.sections[0].body.items.clear();
+     * for (const item of clonedBody.items) {
+     *     target.sections[0].body.items.add(item);
+     * }
+     * target.save('Cloned.docx');
+     * ```
      * @public
      */
     clone(): Body {
@@ -140,6 +175,34 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
      */
     setOwningSection(section: Section | undefined): void {
         this.section = section;
+        this.reattachParagraphs();
+    }
+
+    /**
+     * Body item (block content control) whose content this body is, if any.
+     *
+     * @returns {BodyItem | undefined} The host item.
+     * @private
+     */
+    hostItem(): BodyItem | undefined {
+        return this.hostItemValue;
+    }
+
+    /**
+     * @param {BodyItem | undefined} item - The hosting item.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setHostItem(item: BodyItem | undefined): void {
+        this.hostItemValue = item;
+    }
+
+    private reattachParagraphs(): void {
+        for (const block of this.itemList) {
+            if (block.type === 'paragraph') {
+                block.paragraph.attach(this);
+            }
+        }
     }
 
     /**
@@ -149,6 +212,10 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
      */
     setOwningDocument(document: WordDocument | undefined): void {
         this.document = document;
+        if (document !== undefined) {
+            // Re-attach paragraphs so document-owned indexes (bookmarks) register their items.
+            this.reattachParagraphs();
+        }
     }
 
     /**
@@ -240,6 +307,7 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
         this.adoptBlocks(this.itemList);
         this.itemsInstance.syncFromHost();
         this.syncTypedViews();
+        notifyMutation(this);
     }
 
     /**
@@ -354,6 +422,7 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
      */
     notifyBodyItemsChanged(): void {
         this.syncTypedViews();
+        notifyMutation(this);
     }
 
     /**

@@ -733,13 +733,21 @@ export class Selection {
     }
 
     private setCursorForRotatedObject(actObj: SelectionPoint, x: number, y: number, upperCanvas: HTMLCanvasElement): string {
-        this.resizedElement = '';  const parent: ImageEditor = this.parent; const radius: number = actObj.bottomCenterCircle.radius;
+        this.resizedElement = '';  const parent: ImageEditor = this.parent;
+        if (isNullOrUndefined(actObj.bottomCenterCircle) || !actObj.horTopLinePointColl.length ||
+            !actObj.horBottomLinePointColl.length || !actObj.verLeftLinePointColl.length || !actObj.verRightLinePointColl.length) {
+            upperCanvas.style.cursor = parent.cursor = 'default';
+            return upperCanvas.style.cursor;
+        }
+        const radius: number = actObj.bottomCenterCircle.radius;
+        // A degenerate (zero width or height) shape has a single point per edge, so clamp the middle index.
+        const midIndex: (coll: Point[]) => number = (coll: Point[]) => Math.min(Math.round(coll.length / 2), coll.length - 1);
 
-        const horTP: Point = actObj.horTopLinePointColl[Math.round(actObj.horTopLinePointColl.length / 2)];
+        const horTP: Point = actObj.horTopLinePointColl[midIndex(actObj.horTopLinePointColl)];
         const horTP1: Point = actObj.horTopLinePointColl[Math.round(actObj.horTopLinePointColl.length - 1)];
-        const verLP: Point = actObj.verLeftLinePointColl[Math.round(actObj.verLeftLinePointColl.length / 2)];
-        const verRP: Point = actObj.verRightLinePointColl[Math.round(actObj.verRightLinePointColl.length / 2)];
-        const horBP: Point = actObj.horBottomLinePointColl[Math.round(actObj.horBottomLinePointColl.length / 2)];
+        const verLP: Point = actObj.verLeftLinePointColl[midIndex(actObj.verLeftLinePointColl)];
+        const verRP: Point = actObj.verRightLinePointColl[midIndex(actObj.verRightLinePointColl)];
+        const horBP: Point = actObj.horBottomLinePointColl[midIndex(actObj.horBottomLinePointColl)];
         const horBP1: Point = actObj.horBottomLinePointColl[Math.round(actObj.horBottomLinePointColl.length - 1)];
         const rotCP: Point = actObj.rotationCirclePointColl;
         const horTP0: Point = actObj.horTopLinePointColl[0];

@@ -86,6 +86,9 @@ export class KeyboardNavigation {
                             text: textarea.value,
                             isVisible: noteModel.isVisible
                         };
+                        if (noteModel.author) {
+                            updatedNote.author = noteModel.author;
+                        }
                         updateCell(
                             this.parent, this.parent.getActiveSheet(), {
                                 rowIdx: cellIndexes[0], colIdx: cellIndexes[1], preventEvt: true,
@@ -319,7 +322,7 @@ export class KeyboardNavigation {
                         selectIdx[3] = this.getNextNonEmptyCell(actIdxes[0], selectIdx[3], 'left');
                     }
                     this.updateSelection(sheet, selectIdx, e);
-                    this.scrollNavigation([selectIdx[2], selectIdx[3]], true);
+                    this.scrollNavigation([selectIdx[2], selectIdx[3]], true, e.keyCode === 40 || e.keyCode === 38);
                 } else {
                     if ((e.keyCode === 37 && !isRtl) || (e.keyCode === 39 && isRtl)) { /*ctrl + left*/
                         actIdxes[1] = this.getNextNonEmptyCell(actIdxes[0], actIdxes[1], 'left');
@@ -331,7 +334,7 @@ export class KeyboardNavigation {
                         actIdxes[0] = this.getNextNonEmptyCell(actIdxes[0], actIdxes[1], 'down');
                     }
                     this.parent.selectRange(getRangeAddress(actIdxes));
-                    this.scrollNavigation([actIdxes[0], actIdxes[1]], true);
+                    this.scrollNavigation([actIdxes[0], actIdxes[1]], true, e.keyCode === 40 || e.keyCode === 38);
                 }
             } else if (e.keyCode === 117) {
                 const activeEle: HTMLElement = document.activeElement as HTMLElement;
@@ -1094,7 +1097,7 @@ export class KeyboardNavigation {
         }
     }
 
-    private scrollNavigation(actIdxes: number[], scrollToCell?: boolean): void {
+    private scrollNavigation(actIdxes: number[], scrollToCell?: boolean, isVertical?: boolean): void {
         if (!this.parent.allowScrolling) {
             return;
         }
@@ -1167,14 +1170,14 @@ export class KeyboardNavigation {
         const scrollLeftIdx: number = getRightIdx(this.parent, viewportLeftIdx);
         if (scrollLeftIdx <= actIdxes[1] && hCont) {
             if (actIdxes[1] >= frozenCol) {
-                if (scrollToCell) {
+                if (scrollToCell && !isVertical) {
                     const contWidth: number = hCont.getBoundingClientRect().width;
                     const scrollWidth: number = getColumnsWidth(sheet, paneTopLeftIdxes[1], actIdxes[1], true);
                     if (scrollWidth > contWidth * 2) {
                         hCont.scrollLeft = (this.parent.scrollModule.offset.left.size + scrollWidth - contWidth) * x;
                     } else {
                         hCont.scrollLeft = (this.parent.scrollModule.offset.left.size +
-                            (scrollWidth - getColumnWidth(sheet, actIdxes[0], null, true))) * x;
+                            (scrollWidth - getColumnWidth(sheet, actIdxes[1], null, true))) * x;
                     }
                     focus(this.parent.element);
                 } else {

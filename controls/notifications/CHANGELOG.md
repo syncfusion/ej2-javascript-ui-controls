@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Toast
+
+#### Bug Fixes
+
+- `#I893023` - The issue where the Toast was rendered behind the Angular CDK Dialog when using the Popover API has been resolved.
+
 ## 31.1.17 (2025-09-05)
 
 ### Message

@@ -13,9 +13,9 @@
 import { DetachedObjectError } from '../../core/errors/docx-error';
 import { ParagraphItem, ParagraphItemOwner } from '../document/paragraph-item';
 import { EntityType } from '../document/entity-type';
-import { ChartBackendState } from './backend-state';
+import { ChartBackendState, createChartBackendState } from './backend-state';
 import {
-    Chart as XlsxChart, ChartAxis, ChartFrameFormat, ChartLegend, ChartSeries, ChartTextArea
+    Workbook as XlsxWorkbook, Chart as XlsxChart, ChartAxis, ChartFrameFormat, ChartLegend, ChartSeries, ChartTextArea
 } from '@syncfusion/ej2-xlsx';
 
 type ScatterStyle = NonNullable<XlsxChart['scatterStyle']>;
@@ -105,6 +105,7 @@ export class Chart extends ParagraphItem {
      */
     private chartDataValue: ChartData;
     private packageIndexValue: number | undefined;
+    private isClonedValue: boolean = false;
     /**
      * True while a newly created chart has no explicit title, so Word shows an automatic one.
      *
@@ -518,6 +519,53 @@ export class Chart extends ParagraphItem {
      */
     get packageIndex(): number | undefined {
         return this.packageIndexValue;
+    }
+
+    /**
+     * Creates a detached deep copy of this chart.
+     *
+     * The copy owns an independent XLSX chart model and worksheet data, is marked as
+     * cloned, and has no package identity: its relationship id, drawing object id
+     * (`docPr/@id`, shape id) and package index are reset and allocated again on save,
+     * so the original and the copy never share an identifier.
+     *
+     * @returns {Chart} The copy.
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let chart: Chart = paragraph.appendChart(ChartType.Column_Clustered, 400, 300);
+     * let clonedChart: Chart = chart.clone();
+     * paragraph.items.add(clonedChart);
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): Chart {
+        const source: ChartBackendState = this.backendStateValue;
+        const backendChart: XlsxChart = source.backendChart.clone();
+        const workbook: XlsxWorkbook = XlsxWorkbook.create();
+        const state: ChartBackendState = createChartBackendState(workbook, workbook.worksheets[0], backendChart);
+        state.dataDirty = source.dataDirty;
+        state.chartDirty = source.chartDirty;
+        const copy: Chart = new Chart(
+            this.relationshipIdValue, this.widthPtValue, this.heightPtValue, this.nameValue, 0, state, this.preservedHostValue
+        );
+        copy.autoTitle = this.autoTitle;
+        copy.loadedPart = this.loadedPart;
+        copy.isClonedValue = true;
+        for (const cell of this.chartDataValue.cellEntries()) {
+            copy.chartDataValue.setValue(cell.row, cell.column, cell.value);
+        }
+        return copy;
+    }
+
+    /**
+     * True for a chart produced by {@link Chart.clone}.
+     *
+     * @private
+     */
+    get isCloned(): boolean {
+        return this.isClonedValue;
     }
 
     /**

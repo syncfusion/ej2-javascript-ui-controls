@@ -14,7 +14,7 @@ import { FeatureMultiPackagePart } from '../document/feature-multi-package-part'
 import { EntityType } from '../document/entity-type';
 import { pointToEmus, emuToPoint, scalePoint, pxToPoint } from '../document/length';
 import { Paragraph } from '../document/paragraph';
-import { FeatureInlineParagraphItem, FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
+import { FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
 import { allocateRelationshipId, relationshipsWith, TargetMode, OpcRelationship, RelationshipId, Relationships } from '../../core/opc/relationships';
 import { partByName, relationshipsForPart, withPartRelationships, OpcPackage, PackagePart } from '../../core/opc/package';
 import { partName, partNameKey, resolveInternalTarget, PartName } from '../../core/opc/part-name';
@@ -339,7 +339,7 @@ function resolvePlacementAndWrapping(placement: PicturePlacementType | undefined
  *
  * @public
  */
-export class Picture implements FeatureRunLeaf {
+export class Picture extends ParagraphItem implements FeatureRunLeaf {
     /**
      * Gets the entity type of the item. Always {@link EntityType.Picture}.
      *
@@ -403,6 +403,7 @@ export class Picture implements FeatureRunLeaf {
      * @param {number} height - Specifies the height.
      */
     constructor(documentOrRelationshipIdOrInit: WordDocument | string | ImageInit, width?: number, height?: number) {
+        super();
         if (documentOrRelationshipIdOrInit instanceof WordDocument) {
             this.relationshipIdValue = '';
             this.widthValue = DEFAULT_IMAGE_WIDTH_PT;
@@ -970,13 +971,18 @@ export class Picture implements FeatureRunLeaf {
     }
 
     /**
-     * Create an independent copy of this picture.
-     * All properties are cloned; image data is referenced (shared relationship ID).
-     *
-     * Note: The cloned picture is detached from any document. The image relationship
-     * will be resolved during import or attachment to a target document.
+     * Creates the duplicate copy of this picture.
      *
      * @returns {Picture} Cloned picture.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let picture: Picture = paragraph.appendImage(imageBytes);
+     * let clonedPicture: Picture = picture.clone();
+     * paragraph.items.add(clonedPicture);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): Picture {
@@ -1668,9 +1674,6 @@ function collectPicturesFromParagraphItems(
  * @returns {ReadonlyArray<ParagraphItem> | undefined} Returns the result.
  */
 function nestedParagraphItemsOf(item: ParagraphItem): ReadonlyArray<ParagraphItem> | undefined {
-    if (item instanceof FeatureInlineParagraphItem) {
-        return nestedParagraphItemsOfValue(item.value);
-    }
     return nestedParagraphItemsOfValue(item);
 }
 function nestedParagraphItemsOfValue(value: unknown): ReadonlyArray<ParagraphItem> | undefined {

@@ -2164,6 +2164,9 @@ export class MultiSelect extends DropDownBase implements IInput {
                 if (this.mode === 'CheckBox') {
                     this.showOverAllClear();
                     this.inputFocus = true;
+                    if (document.activeElement !== this.inputElement) {
+                        this.inputElement.focus();
+                    }
                     if (!this.overAllWrapper.classList.contains(FOCUS)) {
                         this.overAllWrapper.classList.add(FOCUS);
                     }
@@ -8309,7 +8312,7 @@ export class MultiSelect extends DropDownBase implements IInput {
     }
     private dropDownIcon(): void {
         if (this.showDropDownIcon) {
-            this.dropIcon = this.createElement('span', { className: dropdownIcon });
+            this.dropIcon = this.createElement('span', { className: dropdownIcon, attrs: { 'aria-hidden': 'true' } });
             this.componentWrapper.appendChild(this.dropIcon);
             addClass([this.componentWrapper], ['e-down-icon']);
         } else {

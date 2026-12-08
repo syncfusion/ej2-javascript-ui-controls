@@ -754,3 +754,19 @@ export function offsetToTime(offset: number, cellStart: Date, cellEnd: Date, cel
     const ratio: number = (isRtl ? cellSize - clamped : clamped) / cellSize;
     return new Date(cellStart.getTime() + Math.round(ratio * (cellEnd.getTime() - cellStart.getTime())));
 }
+
+/**
+ * Snaps a time to the grid of whole intervals counted from an anchor, so the anchor's own time of day is preserved.
+ *
+ * @param {Date} time The time to snap.
+ * @param {Date} anchor The original time of the dragged edge or event start.
+ * @param {number} interval The interval in minutes.
+ * @returns {Date} Returns the snapped time.
+ * @private
+ */
+export function snapToAnchor(time: Date, anchor: Date, interval: number): Date {
+    const steps: number = Math.round((time.getTime() - anchor.getTime()) / (interval * MS_PER_MINUTE));
+    const result: Date = new Date(anchor.getTime());
+    result.setMinutes(result.getMinutes() + (steps * interval));
+    return result;
+}

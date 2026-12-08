@@ -1511,7 +1511,7 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
                 resolve({ jsonObject: { Workbook: args.jsonObject } });
                 this.notify(events.saveCompleted, args);
             });
-            this.save({}, jsonConfig);
+            this.save({}, jsonConfig || {});
         });
     }
 

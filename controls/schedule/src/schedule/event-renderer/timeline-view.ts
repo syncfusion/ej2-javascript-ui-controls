@@ -57,6 +57,35 @@ export class TimelineEvent extends MonthEvent {
                                    !!this.parent.rowAutoHeight, frame.reserve, fixed);
     }
 
+    /**
+     * Counts the levels a resource row needs. For the slot based timeline the levels are the most events that overlap in time,
+     * not the events of the day, so a non-overlapping event adds no empty level to the row.
+     *
+     * @param {Record<string, any>[]} spannedEvents The events of one resource row.
+     * @returns {void}
+     */
+    protected countCellEvents(spannedEvents: Record<string, any>[]): void {
+        if (this.renderType === 'day') {
+            super.countCellEvents(spannedEvents);
+            return;
+        }
+        const points: { time: number; step: number }[] = [];
+        for (const event of spannedEvents) {
+            const data: Record<string, any> = event.data as Record<string, any>;
+            const start: number = (data[this.fields.startTime] as Date).getTime();
+            const end: number = Math.max((data[this.fields.endTime] as Date).getTime(), start + 1);
+            points.push({ time: start, step: 1 }, { time: end, step: -1 });
+        }
+        points.sort((a: { time: number; step: number }, b: { time: number; step: number }) => a.time - b.time || a.step - b.step);
+        let current: number = 0;
+        let peak: number = 0;
+        for (const point of points) {
+            current += point.step;
+            peak = Math.max(peak, current);
+        }
+        this.cellEventCounts = [peak];
+    }
+
     public getSlotDates(): void {
         this.slots = [];
         this.slots.push(this.parent.activeView.renderDates.map((date: Date) => { return +date; }) as any);

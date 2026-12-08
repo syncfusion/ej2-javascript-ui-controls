@@ -682,7 +682,8 @@ export class Toast extends Component<HTMLElement> implements INotifyPropertyChan
                 (target as HTEle).style.position = 'relative';
             }
             this.setPositioning(this.position);
-            target.appendChild(this.toastContainer);
+            const appendToElement: HTEle = target.tagName === 'BODY' ? this.getAppendToElement() : target;
+            appendToElement.appendChild(this.toastContainer);
         }
         if (this.isBlazorServer() && this.element.classList.contains('e-control')) {
             this.isToastModel(toastObj);
@@ -911,6 +912,17 @@ export class Toast extends Component<HTMLElement> implements INotifyPropertyChan
             clearInterval(this.progressObj[intervalId as number].intervalId);
             delete this.progressObj[intervalId as number];
         }
+    }
+
+    private getAppendToElement(): HTEle {
+        const panes: NodeListOf<Element> = document.querySelectorAll('.cdk-overlay-pane');
+        for (let i: number = panes.length - 1; i >= 0; i--) {
+            const popoverEle: HTEle = panes[i as number].closest('[popover]') as HTEle;
+            if (popoverEle && popoverEle.matches(':popover-open')) {
+                return popoverEle;
+            }
+        }
+        return document.body;
     }
 
     private removeToastContainer(isClosed: boolean): void {

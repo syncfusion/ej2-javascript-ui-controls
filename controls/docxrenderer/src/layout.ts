@@ -1235,11 +1235,22 @@ export class Layout {
         const savedOverrides = this.documentHelper.renderedLevelOverrides;
         this.documentHelper.renderedLists = new Dictionary<WAbstractList, Dictionary<number, ListCounterInfo>>();
         this.documentHelper.renderedLevelOverrides = [];
+        const isRelayoutOverlap: boolean = this.isRelayoutOverlap;
+        const startOverlapWidget: BlockWidget = this.startOverlapWidget;
+        const endOverlapWidget: BlockWidget = this.endOverlapWidget;
+        const skipRelayoutOverlap: boolean = this.skipRelayoutOverlap;
+        this.isRelayoutOverlap = false;
+        this.skipRelayoutOverlap = false;
+        this.startOverlapWidget = this.endOverlapWidget = undefined;
         try {
             this.layoutHeaderFooterInternal(section, viewer, page);
         } finally {
             this.documentHelper.renderedLists = savedLists;
             this.documentHelper.renderedLevelOverrides = savedOverrides;
+            this.isRelayoutOverlap = isRelayoutOverlap;
+            this.startOverlapWidget = startOverlapWidget;
+            this.endOverlapWidget = endOverlapWidget;
+            this.skipRelayoutOverlap = skipRelayoutOverlap;
         }
     }
     /**
@@ -2563,6 +2574,10 @@ export class Layout {
                 }
                 this.layoutBlock(block, 0);
                 this.viewer.updateClientAreaForBlock(block, false);
+            }
+            const offset: number = this.getBottomAlignedTextFrameOffset(element);
+            if (offset > 0) {
+                this.shiftTextFrameContent(element, offset);
             }
         } else if (element instanceof GroupShapeElementBox) {
             this.layoutGroupShape(element);
@@ -6057,7 +6072,7 @@ export class Layout {
                     for (let i = 0; i < elementBox.textFrame.childWidgets.length; i++) {
                         const widget: BlockWidget = elementBox.textFrame.childWidgets[i] as BlockWidget;
                         let indent: number = widget.bidi ? widget.rightIndent : widget.leftIndent;
-                        widget.x = elementLeft + LayoutHelperMethods.convertPointToPixel(indent + elementBox.textFrame.marginLeft);
+                        widget.x = elementLeft + LayoutHelperMethods.convertPointToPixel(indent + elementBox.textFrame.marginLeft) + this.viewer.getTextBodyHorizontalInset(elementBox);
                     }
                 }
             }
@@ -6252,7 +6267,7 @@ export class Layout {
                     for (let i = 0; i < elementBox.textFrame.childWidgets.length; i++) {
                         const widget: BlockWidget = elementBox.textFrame.childWidgets[i] as BlockWidget;
                         let indent: number = widget.bidi ? widget.rightIndent : widget.leftIndent;
-                        widget.x = elementBox.x + LayoutHelperMethods.convertPointToPixel(indent + elementBox.textFrame.marginLeft);
+                        widget.x = elementBox.x + LayoutHelperMethods.convertPointToPixel(indent + elementBox.textFrame.marginLeft) + this.viewer.getTextBodyHorizontalInset(elementBox);
                     }
                 }
             }
@@ -7266,8 +7281,32 @@ export class Layout {
             this.viewer.cutFromTop(this.viewer.clientActiveArea.y + child.height);
         }
     }
+    private relayoutedEndBlock: BlockWidget;
+    private hasListItemUpTo(block: BlockWidget, endBlock: BlockWidget): boolean {
+        let current: BlockWidget = block;
+        while (current) {
+            if (this.hasListItem(current)) {
+                return true;
+            }
+            current = current !== endBlock ? current.nextWidget as BlockWidget : undefined;
+        }
+        return false;
+    }
+    private hasListItem(widget: IWidget): boolean {
+        if (widget instanceof ParagraphWidget) {
+            return widget.paragraphFormat.listFormat.listId >= 0;
+        }
+        const children: IWidget[] = (widget as Widget).childWidgets;
+        for (let i: number = 0; children && i < children.length; i++) {
+            if (this.hasListItem(children[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
     private layoutStartEndBlocks(startBlock: BlockWidget, endBlock: BlockWidget): void {
         let block: BlockWidget = startBlock;
+        this.relayoutedEndBlock = undefined;
         this.isOverlapFloatTable = true;
         this.viewer.clientActiveArea.height = this.viewer.clientActiveArea.bottom - startBlock.y;
         this.viewer.clientActiveArea.y = startBlock.y;
@@ -7289,9 +7328,13 @@ export class Layout {
                 this.layoutTable(block as TableWidget, 0);
             }
             this.viewer.updateClientAreaForBlock(block, false);
+            if (this.relayoutedEndBlock === endBlock && this.hasListItemUpTo(block, endBlock)) {
+                break;
+            }
             let isTableHasParaVerticalOrigin: boolean = (!isNullOrUndefined(block.nextWidget) && block.nextWidget instanceof TableWidget && block.nextWidget === endBlock && (block.nextWidget.positioning.verticalOrigin === 'Paragraph'));
             block = block !== endBlock && !isTableHasParaVerticalOrigin ? block.nextWidget as BlockWidget : undefined;
         }
+        this.relayoutedEndBlock = endBlock;
     }
     //This method iterates through the children of the line widget starting from the index of the given element
     private isTextFollowWithtab(element: ElementBox): boolean {
@@ -11183,6 +11226,35 @@ export class Layout {
         }
     }
 
+    private shiftTextFrameContent(shape: ShapeElementBox, offset: number): void {
+        for (let i: number = 0; i < shape.textFrame.childWidgets.length; i++) {
+            const block: BlockWidget = shape.textFrame.childWidgets[i] as BlockWidget;
+            if (block instanceof TableWidget) {
+                this.shiftChildLocationForTableWidget(block, offset);
+            } else {
+                block.y += offset;
+            }
+        }
+    }
+
+    /**
+     * Gets the space to shift the text frame content down, when the text frame is vertically aligned to the bottom of the shape.
+     */
+    private getBottomAlignedTextFrameOffset(shape: ShapeElementBox): number {
+        const textFrame: TextFrame = shape.textFrame;
+        if (textFrame.textVerticalAlignment !== 'Bottom') {
+            return 0;
+        }
+        let contentHeight: number = 0;
+        for (let i: number = 0; i < textFrame.childWidgets.length; i++) {
+            contentHeight += (textFrame.childWidgets[i] as Widget).height;
+        }
+        // Like DocIO, the text area height excludes the shape line weight.
+        const lineWidth: number = shape.lineFormat && shape.lineFormat.line && shape.lineFormat.lineFormatType !== 'None' ? LayoutHelperMethods.convertPointToPixel(shape.lineFormat.weight) : 0;
+        const offset: number = shape.height - textFrame.marginTop - textFrame.marginBottom - lineWidth - contentHeight;
+        return offset > 0 ? offset : 0;
+    }
+
     private updateChildLocationForCellOrShape(top: number, widget: TableCellWidget | ShapeElementBox | GroupShapeElementBox, bodyWidget?: BodyWidget, updatePosition?: boolean, updateShapeYPosition?: boolean): void {
         if (widget instanceof GroupShapeElementBox) {
             this.layoutGroupShape(widget);
@@ -11190,6 +11262,7 @@ export class Layout {
             let container: Widget = widget as Widget;
             if (widget instanceof ShapeElementBox) {
                 container = widget.textFrame;
+                top += this.getBottomAlignedTextFrameOffset(widget);
             }
             for (let i: number = 0; i < container.childWidgets.length; i++) {
                 let skipHeight: boolean = false;
@@ -12490,6 +12563,53 @@ export class Layout {
             }
         } return 0;
     }
+    private hasInlineElementWiderThanSpaceBesideTable(paragraph: ParagraphWidget, table: TableWidget): boolean {
+        const space: number = paragraph.width - table.width - (table.positioning ? table.positioning.distanceLeft + table.positioning.distanceRight : 0);
+        for (let i: number = 0; i < paragraph.childWidgets.length; i++) {
+            const children: ElementBox[] = (paragraph.childWidgets[i] as LineWidget).children;
+            for (let j: number = 0; j < children.length; j++) {
+                const element: ElementBox = children[j];
+                if ((element instanceof ImageElementBox || element instanceof ShapeElementBox) && element.textWrappingStyle === 'Inline' && element.width > space) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    private isOverlappingFlowContent(table: TableWidget, remainingHeight: number, bottom: number): boolean {
+        const blocks: IWidget[] = table.bodyWidget.childWidgets;
+        for (let i: number = 0; i < blocks.length && blocks[i] !== table; i++) {
+            const block: BlockWidget = blocks[i] as BlockWidget;
+            if (block instanceof TableWidget && !block.wrapTextAround && block.y + block.height > table.y) {
+                return true;
+            }
+            if (block instanceof ParagraphWidget && block.y + block.height > table.y && block.y < table.y + table.height
+                && this.hasInlineElementWiderThanSpaceBesideTable(block, table)) {
+                return true;
+            }
+            if (block instanceof ParagraphWidget && i > 0 && blocks[i + 1] !== table && block.y < table.y && block.y + block.height > table.y
+                && table.y + table.height + block.height > bottom) {
+                return true;
+            }
+            if (block instanceof ParagraphWidget && i === 0 && blocks[i + 1] !== table && block.y >= table.y && block.y < table.y + table.height) {
+                if (table.y + table.height - block.y > remainingHeight) {
+                    return true;
+                }
+            }
+        }
+        const page: Page = table.bodyWidget.page;
+        const bodyIndex: number = page ? page.bodyWidgets.indexOf(table.bodyWidget) : -1;
+        for (let b: number = 0; b < bodyIndex; b++) {
+            const previousBlocks: IWidget[] = page.bodyWidgets[b].childWidgets;
+            for (let i: number = 0; i < previousBlocks.length; i++) {
+                const block: BlockWidget = previousBlocks[i] as BlockWidget;
+                if (block instanceof ParagraphWidget && block.y >= table.y && block.y < table.y + table.height) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
     private updateClientAreaForWrapTable(tables: TableWidget[], table: TableWidget, beforeLayout: boolean, clientActiveAreaForTableWrap: Rect, clientAreaForTableWrap: Rect): void {
         if (beforeLayout) {
             if (table.wrapTextAround) {
@@ -12513,7 +12633,13 @@ export class Layout {
                             this.viewer.clientActiveArea = clientActiveArea;
                             this.viewer.clientArea = clientArea;
                         }
-                        if (!table.isLayouted && clientActiveArea.height < table.height && table.width >= clientActiveArea.width) {
+                        const isFitInPagePosition: boolean = !isNullOrUndefined(table.positioning) && table.positioning.verticalOrigin === 'Page'
+                            && table.positioning.allowOverlap && table.y + table.height <= clientAreaForTableWrap.bottom
+                            && !this.isOverlappingFlowContent(table, clientActiveArea.height, clientAreaForTableWrap.bottom)
+                            && !table.bodyWidget.floatingElements.some((item: ShapeBase | TableWidget) => item instanceof TableWidget && item !== table
+                                && !isNullOrUndefined(item.positioning) && item.positioning.verticalOrigin === 'Page'
+                                && item.y < table.y + table.height && table.y < item.y + item.height);
+                        if (!table.isLayouted && !isFitInPagePosition && clientActiveArea.height < table.height && table.width >= clientActiveArea.width) {
                             let bodyWidget: BodyWidget = this.moveBlocksToNextPage(table as BlockWidget, false);
                             let curretTable: TableWidget = table;
                             //Move table to next page

@@ -3970,7 +3970,9 @@ export class DocumentHelper {
             // if (!this.owner.isReadOnlyMode && this.isSelectionInListText(touchPoint)) {
             //     this.selection.selectListText();
             // }
-            event.preventDefault();
+            if (event.cancelable) {
+                event.preventDefault();
+            }
         }
         this.preDifference = -1;
         this.isTouchInput = false;

@@ -4,7 +4,7 @@ import { NodeCutter } from './nodecutter';
 import * as CONSTANT from './../base/constant';
 import { detach, Browser, isNullOrUndefined as isNOU, createElement, closest } from '@syncfusion/ej2-base';
 import { InsertMethods } from './insert-methods';
-import { updateTextNode, nestedListCleanUp, scrollToCursor, cleanHTMLString } from './../../common/util';
+import { updateTextNode, nestedListCleanUp, scrollToCursor, cleanHTMLString, removeEmptyTableRows } from './../../common/util';
 import { ImageOrTableCursor } from '../../common';
 import { EditorManager } from '../base/editor-manager';
 import { TablePasting } from './table-pasting';
@@ -26,6 +26,7 @@ export class InsertHtml {
     public static contentsDeleted: boolean = false;
     public static isBlazor: boolean = false;
     private static isAnotherLiFromEndLi: boolean = false;
+    private static preExistingEmptyElements: Element[] = [];
     /**
      * Inserts an HTML node or text into the specified document.
      *
@@ -43,7 +44,11 @@ export class InsertHtml {
         docElement: Document, insertNode: Node | string,
         editNode: Element, isExternal?: boolean, enterAction?: string, editorManager?: EditorManager
     ): void {
+        this.preExistingEmptyElements = !isNOU(editNode) ? Array.from(editNode.querySelectorAll(':empty')) : [];
         const insertedNode: Node = this.prepareInsertNode(insertNode, isExternal, editNode);
+        if (insertedNode.nodeType === 1) {
+            removeEmptyTableRows(insertedNode as Element);
+        }
         // Capture Blazor mode from the EditorManager for util functions
         this.isBlazor = !isNOU(editorManager) ? editorManager.isBlazor : false;
         const scrollHeight: number = !isNOU(editNode) ? editNode.scrollHeight : 0;
@@ -2808,7 +2813,9 @@ export class InsertHtml {
             const tagName: string = element.tagName.toLowerCase();
             // Some empty tags suc as TD TH convey a meaning and hence should not be removed.
             const meaningfulEmptyTags: string[] = ['td', 'tr', 'th', 'textarea', 'input', 'img', 'video', 'audio', 'br', 'hr', 'iframe'];
-            return !element.closest('svg') && !element.closest('canvas') && !(meaningfulEmptyTags.indexOf(tagName) > -1);
+            const isIntentionalEmpty: boolean = !!element.closest('[contenteditable="false"]') ||
+                this.preExistingEmptyElements.indexOf(element) > -1;
+            return !isIntentionalEmpty && !element.closest('svg') && !element.closest('canvas') && !(meaningfulEmptyTags.indexOf(tagName) > -1);
         });
         for (let i: number = 0; i < filteredEmptyElements.length; i++) {
             let lineWithDiv: boolean = true;

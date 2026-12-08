@@ -1322,6 +1322,9 @@ export class DatePicker extends Calendar implements IInput {
             if (e.action === 'shiftTab' && e.target === this.inputElement && this.isCalendar() && document.activeElement === this.inputElement) {
                 this.hide(e);
             }
+            if (e.action === 'tab' && e.target === this.inputElement && this.isCalendar() && document.activeElement !== this.inputElement && this.popupWrapper && !this.popupWrapper.contains(document.activeElement)) {
+                this.hide(e);
+            }
             break;
         }
         default:

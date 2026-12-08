@@ -315,7 +315,10 @@ export class StatusBar {
      * @returns {void}
      */
     public updatePageCount(): void {
-        this.pageCount.textContent = this.editorPageCount.toString();
+        const count: string = this.editorPageCount.toString();
+        if (this.pageCount.textContent !== count) {
+            this.pageCount.textContent = count;
+        }
     }
     /**
      * Updates page number.
@@ -323,8 +326,11 @@ export class StatusBar {
      * @returns {void}
      */
     public updatePageNumber(): void {
-        this.pageNumberInput.value = this.startPage.toString();
-        this.updatePageNumberWidth();
+        const pageNumber: string = this.startPage.toString();
+        if (this.pageNumberInput.value !== pageNumber) {
+            this.pageNumberInput.value = pageNumber;
+            this.updatePageNumberWidth();
+        }
     }
     public updatePageNumberOnViewChange(args: ViewChangeEventArgs): void {
         if (this.documentEditor.selectionModule

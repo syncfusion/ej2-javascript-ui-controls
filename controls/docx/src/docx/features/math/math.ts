@@ -1,14 +1,20 @@
 import {
     MATH_NAMESPACE,
+    MathFunctionType,
+    OfficeMathRunElement,
     OfficeMath,
     OfficeMathCollection,
     OfficeMathFunctionBase,
     OfficeMathParagraph,
     OpenXmlElement,
+    cloneOfficeMathParagraph,
     parseOfficeMathParagraph,
     serializeOfficeMathParagraph
 } from '@syncfusion/ej2-office-common';
-import { ParagraphItem } from '../document/paragraph-item';
+import { ItemContentRevision, ParagraphItem } from '../document/paragraph-item';
+import { TextRange } from '../document/text-range';
+import { isInsertWrapper, collectTrackedWrappers, flattenTrackedWrappers, hasTrackedWrapper, resolveTrackedWrapper } from './math-tracked';
+import { Revision } from '../revisions/collection';
 import { DocxMathAdapter } from './math-adapter';
 import { forEachMathFunction, seedMathDefaults } from './math-defaults';
 
@@ -25,9 +31,19 @@ export class Math extends ParagraphItem {
     /**
      * Gets the math paragraph.
      */
-    readonly mathParagraph: OfficeMathParagraph;
+    get mathParagraph(): OfficeMathParagraph {
+        return this.paragraphValue;
+    }
+
+    private paragraphValue: OfficeMathParagraph;
+    /** Source element kept verbatim while it still carries unresolved tracked changes. */
+    private trackedSource: OpenXmlElement | undefined;
+    /** Serialized model at parse time; a different serialization means the model was edited. */
+    private trackedBaseline: string | undefined;
 
     private inlineValue: boolean;
+    /** Document revisions that apply to the equation content. */
+    private collectionRevisions: Revision[] = [];
     /** Functions parsed from a file; they keep their stored properties on save. */
     private readonly loaded: WeakSet<object> = new WeakSet<object>();
 
@@ -40,11 +56,78 @@ export class Math extends ParagraphItem {
      */
     constructor(isInline: boolean = true, mathParagraph?: OfficeMathParagraph) {
         super();
-        this.mathParagraph = mathParagraph !== undefined ? mathParagraph : new OfficeMathParagraph(new DocxMathAdapter());
+        this.paragraphValue = mathParagraph !== undefined ? mathParagraph : new OfficeMathParagraph(new DocxMathAdapter());
         this.inlineValue = isInline;
         if (mathParagraph !== undefined) {
             forEachMathFunction(mathParagraph, (fn: OfficeMathFunctionBase) => this.loaded.add(fn));
         }
+    }
+
+    /**
+     * Gets a value indicating whether the equation holds inserted content in a tracked change.
+     *
+     * @public
+     */
+    get isInsertRevision(): boolean {
+        return this.listRevisionsInternal().some((revision: ItemContentRevision) => revision.kind === 'ins')
+            || this.collectionRevisions.some((revision: Revision) => revision.RevisionType === 'insertion' || revision.RevisionType === 'moveTo')
+            || this.trackedWrappers().some((wrapper: OpenXmlElement) => isInsertWrapper(wrapper));
+    }
+
+    /**
+     * Gets a value indicating whether the equation holds deleted content in a tracked change.
+     *
+     * @public
+     */
+    get isDeleteRevision(): boolean {
+        return this.listRevisionsInternal().some((revision: ItemContentRevision) => revision.kind === 'del')
+            || this.collectionRevisions.some((revision: Revision) => revision.RevisionType === 'deletion' || revision.RevisionType === 'moveFrom')
+            || this.trackedWrappers().some((wrapper: OpenXmlElement) => !isInsertWrapper(wrapper));
+    }
+
+    /**
+     * @param {Revision} revision - The revision.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    addCollectionRevision(revision: Revision): void {
+        if (this.collectionRevisions.indexOf(revision) < 0) {
+            this.collectionRevisions.push(revision);
+        }
+    }
+
+    /**
+     * @param {Revision} revision - The revision.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    removeCollectionRevision(revision: Revision): void {
+        this.collectionRevisions = this.collectionRevisions.filter((member: Revision) => member !== revision);
+    }
+
+    /**
+     * @returns {Revision[]} The document revisions of the equation content.
+     * @private
+     */
+    listCollectionRevisions(): Revision[] {
+        return this.collectionRevisions.slice();
+    }
+
+    /**
+     * Text ranges of every math run in the equation.
+     *
+     * @returns {TextRange[]} The runs.
+     * @private
+     */
+    mathRuns(): TextRange[] {
+        const runs: TextRange[] = [];
+        forEachMathFunction(this.mathParagraph, (fn: OfficeMathFunctionBase) => {
+            const item: unknown = (fn as OfficeMathRunElement).item;
+            if (fn.type === MathFunctionType.RunElement && item instanceof TextRange) {
+                runs.push(item);
+            }
+        });
+        return runs;
     }
 
     /**
@@ -96,8 +179,50 @@ export class Math extends ParagraphItem {
         if (element.namespaceUri !== MATH_NAMESPACE || (element.localName !== 'oMath' && element.localName !== 'oMathPara')) {
             return undefined;
         }
-        const parsed: OfficeMathParagraph = parseOfficeMathParagraph(element, new DocxMathAdapter());
-        return new Math(element.localName === 'oMath', parsed);
+        const tracked: boolean = hasTrackedWrapper(element);
+        const source: OpenXmlElement = tracked ? flattenTrackedWrappers(element) : element;
+        const parsed: OfficeMathParagraph = parseOfficeMathParagraph(source, new DocxMathAdapter());
+        const math: Math = new Math(element.localName === 'oMath', parsed);
+        if (tracked) {
+            math.trackedSource = element;
+            math.trackedBaseline = math.serializeModel();
+        }
+        return math;
+    }
+
+    /**
+     * Creates a detached deep copy of this equation.
+     *
+     * @returns {Math} The copy; it owns its own math paragraph.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let math: Math = paragraph.appendMath('x^2 + y^2 = z^2');
+     * let clonedMath: Math = math.clone();
+     * paragraph.items.add(clonedMath);
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): Math {
+        const copy: Math = new Math(this.inlineValue, cloneOfficeMathParagraph(this.mathParagraph));
+        // The constructor treats every function as parsed; keep that only where the source did,
+        // so code-created functions still receive Word defaults on save.
+        const sources: OfficeMathFunctionBase[] = [];
+        const copies: OfficeMathFunctionBase[] = [];
+        forEachMathFunction(this.mathParagraph, (fn: OfficeMathFunctionBase) => sources.push(fn));
+        forEachMathFunction(copy.mathParagraph, (fn: OfficeMathFunctionBase) => copies.push(fn));
+        if (sources.length === copies.length) {
+            const pending: OfficeMathFunctionBase[] = copies.slice();
+            sources.forEach((fn: OfficeMathFunctionBase) => {
+                const clone: OfficeMathFunctionBase | undefined = pending.shift();
+                if (clone !== undefined && !this.loaded.has(fn)) {
+                    copy.loaded.delete(clone);
+                }
+            });
+        }
+        return copy;
     }
 
     /**
@@ -107,6 +232,53 @@ export class Math extends ParagraphItem {
      * @private
      */
     toOpenXml(): OpenXmlElement {
+        if (this.trackedSource !== undefined && this.trackedBaseline === this.serializeModel()) {
+            return this.trackedSource;
+        }
+        this.trackedSource = undefined;
+        return this.serializeModel2();
+    }
+
+    /**
+     * Unresolved tracked-change wrappers (`w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`) of the equation.
+     *
+     * @returns {OpenXmlElement[]} The wrappers, in document order.
+     * @private
+     */
+    trackedWrappers(): OpenXmlElement[] {
+        return this.trackedSource === undefined ? [] : collectTrackedWrappers(this.trackedSource);
+    }
+
+    /**
+     * Resolves one tracked-change wrapper and rebuilds the equation model from the result.
+     *
+     * @param {OpenXmlElement} wrapper - The wrapper.
+     * @param {boolean} acceptChange - True to accept, false to reject.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    resolveTracked(wrapper: OpenXmlElement, acceptChange: boolean): void {
+        if (this.trackedSource === undefined) {
+            return;
+        }
+        const next: OpenXmlElement = resolveTrackedWrapper(this.trackedSource, wrapper, acceptChange);
+        const parsed: OfficeMathParagraph = parseOfficeMathParagraph(flattenTrackedWrappers(next), new DocxMathAdapter());
+        this.paragraphValue = parsed;
+        forEachMathFunction(parsed, (fn: OfficeMathFunctionBase) => this.loaded.add(fn));
+        if (hasTrackedWrapper(next)) {
+            this.trackedSource = next;
+            this.trackedBaseline = this.serializeModel();
+        } else {
+            this.trackedSource = undefined;
+            this.trackedBaseline = undefined;
+        }
+    }
+
+    private serializeModel(): string {
+        return JSON.stringify(this.serializeModel2());
+    }
+
+    private serializeModel2(): OpenXmlElement {
         if (this.mathParagraph.maths.count === 0) {
             this.mathParagraph.maths.add();
         }

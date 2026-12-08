@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### DropdownList
+
+#### Bug Fixes
+
+- `#I890100` - Resolved an issue where DropdownList and Popup components did not properly remove scroll event listeners during destroy.
+
 ## 35.2.15 (2026-12-01)
 
 ### DropdownList

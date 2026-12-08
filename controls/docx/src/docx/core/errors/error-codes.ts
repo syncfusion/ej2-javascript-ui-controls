@@ -6,6 +6,10 @@
  * @private
  */
 export type DocxErrorCode =
+  | 'mail-merge/invalid-argument'
+  | 'mail-merge/group-not-closed'
+  | 'mail-merge/group-mismatch'
+  | 'mail-merge/syntax'
   | 'content/invalid-baseline-alignment'
   | 'content/invalid-shading-pattern'
   | 'content/invalid-text-direction'
@@ -35,6 +39,8 @@ export type DocxErrorCode =
   | 'content/unknown-ink-part'
   | 'content/unknown-note'
   | 'content/unsupported'
+  | 'navigation/no-bookmark-selected'
+  | 'navigation/replace-not-allowed'
   | 'feature/invalid-id'
   | 'feature/not-registered'
   | 'argument/invalid'

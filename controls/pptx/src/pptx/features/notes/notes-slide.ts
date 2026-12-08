@@ -1,3 +1,4 @@
+import { Presentation } from '../../core/package/presentation';
 import { relatedNotesMaster, NotesMaster } from './notes-masters';
 import { NotesCommonPart } from './notes-common-part';
 import { NOTES_SLIDE_CONTENT_TYPE } from './constants';
@@ -53,10 +54,13 @@ export class NotesSlide extends NotesCommonPart {
      * @param {string} partName - Actual notes-slide part identity.
      * @param {PackagePartAccess} access - Owning package access.
      * @param {NotesMutationOptions} options - Explicit persistence mode; default keeps the existing manual-flush contract.
-     * @param {() => number} slideNumber - 1-based number of the owning slide. */
-    constructor(partName: string, access: PackagePartAccess, options: NotesMutationOptions = {}, slideNumber?: () => number) {
+     * @param {() => number} slideNumber - 1-based number of the owning slide.
+     * @param {() => Presentation | undefined} presentation - Owning presentation supplier (chart support). */
+    constructor(partName: string, access: PackagePartAccess, options: NotesMutationOptions = {}, slideNumber?: () => number,
+                presentation?: () => Presentation | undefined) {
         super(partName, access, 'notes', NOTES_SLIDE_CONTENT_TYPE, notesAutoPersist(options));
         this.slideNumber = slideNumber;
+        this.presentationProvider = presentation;
     }
     /** 1-based number of the slide that owns this notes page, for an unassigned slide-number field. */
     private readonly slideNumber: (() => number) | undefined;

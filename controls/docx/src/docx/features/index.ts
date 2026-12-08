@@ -6,6 +6,7 @@
 
 export * from './bibliography/index';
 export * from './bookmarks/index';
+export * from './bookmark-navigation/index';
 export * from './charts/index';
 export * from './comments/index';
 export * from './content-controls/index';
@@ -17,7 +18,6 @@ export * from './fields/index';
 export * from './font-table/index';
 export * from './glossary/index';
 export * from './headers-footers/index';
-export * from './hyperlinks/index';
 export * from './html-to-docio/index';
 export * from './html-parser/index';
 export * from './images/index';
@@ -38,6 +38,5 @@ export * from './watermark/index';
 // (TS2308). Choices mirror the package sources.
 export { VerticalAlignment } from './images/index';
 export { VerticalAlignment as PageVerticalAlignment } from './sections/index';
-export { Hyperlink } from './fields/index';
 export { PageBorder, PageBorders, PageSetup } from './sections/index';
 export { ImageType } from './images/index';

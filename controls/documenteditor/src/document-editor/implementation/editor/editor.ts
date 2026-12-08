@@ -8179,8 +8179,8 @@ export class Editor {
             let originalHeaderFooters: HeaderFooters[] = this.owner.docxRenderer.headersFooters.slice();
             if (this.documentHelper.copiedHeaderFooterData.length > 0 && !this.selection.start.paragraph.isInHeaderFooter &&
               isNullOrUndefined(this.selection.start.paragraph.bodyWidget.nextRenderedWidget) &&
-              this.selection.start.paragraph.bodyWidget.page.headerWidget.isEmpty &&
-              this.selection.start.paragraph.bodyWidget.page.footerWidget.isEmpty &&
+              (isNullOrUndefined(this.selection.start.paragraph.bodyWidget.page.headerWidget) || this.selection.start.paragraph.bodyWidget.page.headerWidget.isEmpty) &&
+              (isNullOrUndefined(this.selection.start.paragraph.bodyWidget.page.footerWidget) || this.selection.start.paragraph.bodyWidget.page.footerWidget.isEmpty) &&
               this.selection.start.paragraph.bodyWidget.childWidgets[0] && this.isSectionEmpty(this.selection)) {
                 if (this.owner.docxRenderer.headersFooters.length == 1) {
                     this.owner.docxRenderer.headersFooters = this.documentHelper.copiedHeaderFooterData;
@@ -8878,6 +8878,21 @@ export class Editor {
         return layoutWholeDocument;
     }
 
+    private hasOnlyBookmarks(paragraph: ParagraphWidget): boolean {
+        let hasBookmark: boolean = false;
+        for (let i: number = 0; i < paragraph.childWidgets.length; i++) {
+            const children: ElementBox[] = (paragraph.childWidgets[i] as LineWidget).children;
+            for (let j: number = 0; j < children.length; j++) {
+                if (children[j] instanceof BookmarkElementBox) {
+                    hasBookmark = true;
+                } else if (!(children[j] instanceof ListTextElementBox) && children[j].length !== 0) {
+                    return false;
+                }
+            }
+        }
+        return hasBookmark;
+    }
+
     private pasteCopiedData(bodyWidget: BodyWidget[], currentFormat?: WParagraphFormat): boolean {
         let isSelectionInsideTable: boolean = this.selection.start.paragraph.isInsideTable;
         let layoutWholeDocument: boolean = false;
@@ -8917,7 +8932,7 @@ export class Editor {
             const startParagarph = this.selection.start.paragraph;
             const previousWidget = startParagarph.previousWidget;
             const nextWidget = startParagarph.nextWidget
-            if (this.isPaste && this.currentPasteOptions !== 'KeepSourceFormatting' && !startParagarph.isInsideTable && !isNullOrUndefined(previousWidget) && previousWidget instanceof ParagraphWidget && startParagarph.isEmpty() && this.isListParagraph(startParagarph)) {
+            if (this.isPaste && this.currentPasteOptions !== 'KeepSourceFormatting' && !startParagarph.isInsideTable && !isNullOrUndefined(previousWidget) && previousWidget instanceof ParagraphWidget && (startParagarph.isEmpty() || this.hasOnlyBookmarks(startParagarph)) && this.isListParagraph(startParagarph)) {
                 if (!isNullOrUndefined(nextWidget) || this.isListParagraph(previousWidget)) {
                     listParaFormat = this.selection.start.paragraph.paragraphFormat;
                 }
@@ -11871,7 +11886,7 @@ export class Editor {
             offset = 0;
         }
         let currentParagraph: ParagraphWidget = this.selection.start.paragraph;
-        if (this.editorHistory.isUndoing || this.editorHistory.isRedoing) {
+        if (this.editorHistory && (this.editorHistory.isUndoing || this.editorHistory.isRedoing)) {
             this.updateBookmarkEndPositions(currentParagraph);
         }
         currentParagraph = currentParagraph.combineWidget(this.owner.docxRenderer.viewer) as ParagraphWidget;
@@ -20300,8 +20315,21 @@ export class Editor {
         }
         if (isNullOrUndefined(list)) {
             let isUpdated: boolean = false;
+            let isContentSkipped: boolean = false;
             let prevParagraph: ParagraphWidget = selection.getPreviousParagraphBlock(currentParagraph) as ParagraphWidget;
             while (!isNullOrUndefined(prevParagraph) && prevParagraph instanceof ParagraphWidget) {
+                if (!isContentSkipped && !start.paragraph.isInsideTable && prevParagraph.isInsideTable) {
+                    if (prevParagraph.isEmpty()) {
+                        // Empty paragraphs (even list items) in the preceding table are skipped to find the nearest non-empty paragraph.
+                        prevParagraph = selection.getPreviousParagraphBlock(prevParagraph, true) as ParagraphWidget;
+                        continue;
+                    }
+                    if (!prevParagraph.paragraphFormat.listFormat || prevParagraph.paragraphFormat.listFormat.listId === -1
+                        || prevParagraph.paragraphFormat.listFormat.listLevelNumber > 0) {
+                        // The nearest non-empty paragraph inside the preceding table has no list or a sub-level list, so the new numbering restarts.
+                        break;
+                    }
+                }
                 if (prevParagraph.paragraphFormat.listFormat && prevParagraph.paragraphFormat.listFormat.listId !== -1) {
                     currentParagraph = prevParagraph;
                     isUpdated = true;
@@ -20313,6 +20341,10 @@ export class Editor {
                     && listItem.paragraphFormat.baseStyle.name === 'List Paragraph') {
                     // Continuation paragraph of a list item ends the list, so the new numbering starts a new list.
                     break;
+                }
+                if (!prevParagraph.isEmpty()) {
+                    // A non-empty paragraph between the table and the new list means the table is not immediately before it.
+                    isContentSkipped = true;
                 }
                 prevParagraph = selection.getPreviousParagraphBlock(prevParagraph, true) as ParagraphWidget;
             }
@@ -21860,7 +21892,7 @@ export class Editor {
                             return;
                         }
                     } else {
-                        if (inline.paragraph.previousWidget instanceof ParagraphWidget) {
+                        if (inline.paragraph.previousRenderedWidget instanceof ParagraphWidget) {
                             selection.start.setPositionFromLine(inline.line, 0);
                             selection.end.setPositionInternal(selection.start);
                             offset = 0;

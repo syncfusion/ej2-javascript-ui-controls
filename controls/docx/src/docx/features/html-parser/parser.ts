@@ -371,7 +371,6 @@ export class _HTMLParser {
                 // open element (e.g. a stray </td> inside <tr>, or </tr> inside
                 // <table>). Only stop parsing children when the closing tag matches
                 // the parent element; otherwise skip it and keep parsing.
-                // eslint-disable-next-line security/detect-non-literal-regexp
                 const closeTagName: string = tagContent.substring(1).trim().split(/\s+/)[0].toLowerCase();
                 const parentTagName: string = parent.tagName ? parent.tagName.toLowerCase() : '';
                 if (closeTagName === parentTagName) {
@@ -593,7 +592,6 @@ export class _HTMLParser {
         if (text.indexOf('&') === -1) {
             return text;
         }
-        // eslint-disable-next-line security/detect-non-literal-regexp
         const entityPattern: RegExp = /&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g;
         return text.replace(entityPattern, (match: string, body: string): string => {
             let codePoint: number = -1;

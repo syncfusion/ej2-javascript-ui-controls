@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Popup
+
+#### Bug Fixes
+
+- `#I890100` - Resolved an issue where Popup components did not properly remove scroll event listeners during destroy.
+
 ## 35.1.42 (2026-10-27)
 
 ### Tooltip

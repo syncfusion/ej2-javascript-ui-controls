@@ -2786,21 +2786,6 @@ private calculatePathBounds(data: string): Rect {
                 } else {
                     this.pageContext.fillText(text, this.getScaledValue(left + leftMargin, 1) / (scaleFactor), this.getScaledValue(top + topMargin, 2), scaledWidth);
                 }
-            }
-            else if (((elementBox.paragraph.containerWidget as TextFrame).containerShape as ShapeElementBox) && (elementBox.paragraph.containerWidget as TextFrame).textVerticalAlignment == 'Bottom') {
-                let shapeHeight: number = ((elementBox.paragraph.containerWidget as TextFrame).containerShape as ShapeElementBox).height;
-                let y: number = this.getScaledValue(top + topMargin, 2) + (this.getScaledValue(shapeHeight) / 2);
-                let height: number = 0;
-                if(elementBox.paragraph.containerWidget.childWidgets && elementBox.paragraph.containerWidget.childWidgets.length > 0) {
-                    for(let i = 0; i < elementBox.paragraph.containerWidget.childWidgets.length; i++) {
-                        height = height + (elementBox.paragraph.containerWidget.childWidgets[i] as TextFrame).height;
-                    }
-                }
-                if((height + this.getScaledValue(shapeHeight) / 2) < this.getScaledValue(shapeHeight)) {
-                    this.pageContext.fillText(text, this.getScaledValue(left + leftMargin, 1) / (scaleFactor), y, scaledWidth);
-                } else {
-                    this.pageContext.fillText(text, this.getScaledValue(left + leftMargin, 1) / (scaleFactor), this.getScaledValue(top + topMargin, 2), scaledWidth);
-                }
             } else {
                 this.pageContext.fillText(text, this.getScaledValue(left + leftMargin, 1) / (scaleFactor), this.getScaledValue(top + topMargin, 2), scaledWidth);
             }

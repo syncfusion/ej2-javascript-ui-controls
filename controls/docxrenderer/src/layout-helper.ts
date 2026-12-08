@@ -205,14 +205,30 @@ export abstract class LayoutHelper {
         }
     }
 
+    /**
+     * Gets the horizontal inset of the text body caused by the rounded corners of the shape.
+     * Follows the "dx" formula of the round2DiagRect preset shape (default adjustments: adj1 = 16667, adj2 = 0).
+     * @private
+     */
+    public getTextBodyHorizontalInset(textBox: ShapeElementBox): number {
+        if (textBox.autoShapeType !== 'RoundDiagonalCornerRectangle') {
+            return 0;
+        }
+        const shapeSize: number = Math.min(textBox.width, textBox.height);
+        const topLeftInset: number = (shapeSize * 16667 / 100000) * 29289 / 100000;
+        const bottomRightInset: number = 0;
+        return topLeftInset - bottomRightInset > 0 ? topLeftInset : bottomRightInset;
+    }
+
     public updateClientAreaForTextBoxShape(textBox: ShapeElementBox, beforeLayout: boolean, shiftNextWidget?: boolean): void {
         if (textBox.textWrappingStyle === 'Inline' && !shiftNextWidget && isNullOrUndefined(textBox.containerShape)) {
             textBox.y = this.clientActiveArea.y;
             textBox.x = this.clientActiveArea.x;
         }
         if (beforeLayout) {
-            let marginLeft: number = textBox.textFrame.marginLeft;
-            let marginRight: number = textBox.textFrame.marginRight;
+            const cornerInset: number = this.getTextBodyHorizontalInset(textBox);
+            let marginLeft: number = textBox.textFrame.marginLeft + cornerInset;
+            let marginRight: number = textBox.textFrame.marginRight + cornerInset;
             let marginTop: number = textBox.textFrame.marginTop;
             let marginBottom: number = textBox.textFrame.marginBottom;
             let width: number = textBox.width;

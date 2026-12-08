@@ -3,7 +3,6 @@ import { parseBodyBlocks, serializeBodyBlocks } from '../document/body-blocks';
 import { DetachedObjectError } from '../../core/errors/docx-error';
 import { WordDocument, Body } from '../document/document';
 import { FeatureBlock } from '../document/feature-block';
-import { FeatureInline } from '../document/feature-inline';
 import { Paragraph, BlockContent } from '../document/paragraph';
 import { BodyItem } from '../document/body-item';
 import { projectBlockToBodyItem, bodyItemToBlock, registerBodyItemAdapter, FeatureBodyBlock } from '../document/body-item-adapters';
@@ -17,9 +16,8 @@ import { Color, colorFromWire, colorToHexWire } from '../document/color';
 import { EntityType } from '../document/entity-type';
 import { LocaleIDs, localeIdFromBcp47, localeIdToBcp47 } from '../document/locale-ids';
 import { ParagraphItemCollection, ParagraphItemCollectionHost } from '../document/paragraph-item-collection';
-import { ParagraphItem, ParagraphItemOwner, isDirectInlineFeatureItem } from '../document/paragraph-item';
+import { ParagraphItem, ParagraphItemOwner } from '../document/paragraph-item';
 import {
-    FeatureInlineParagraphItem,
     FeatureRunParagraphItem,
     OpaqueParagraphItem,
     serializeTextRange,
@@ -29,6 +27,7 @@ import {
     WireRunGroup
 } from '../document/text-range';
 import { FeatureRunLeaf } from '../document/feature-run-leaf';
+import { FeatureInline } from '../document/feature-inline';
 import { FeatureInlineContent } from '../../core/registry/inline-handlers';
 import { elementChildren, isWml, isWmlNamespace, wmlAttr, wmlElement } from '../document/wml';
 import {
@@ -1892,6 +1891,7 @@ export class BlockContentControl extends BodyItem implements FeatureBlock, Conte
             this.breakFormatDirty = false;
         }
         this.bodyInstance = new Body(document, blocks != null ? blocks : []);
+        this.bodyInstance.setHostItem(this);
         // Nested body paragraphs attach via Body constructor; re-bind CC as owner for assertAttached.
         for (const block of this.bodyInstance.rawBlocks()) {
             if (block.type === 'paragraph') {
@@ -2040,13 +2040,21 @@ export class BlockContentControl extends BodyItem implements FeatureBlock, Conte
     }
 
     /**
-     * Create an independent copy of this block content control.
-     * Properties, formatting, and block content are cloned.
-     *
-     * All content blocks are recursively cloned; properties are copied independently.
-     * The cloned control is detached and ready for attachment or import.
+     * Creates the duplicate copy of this block content control.
      *
      * @returns {BlockContentControl} Cloned block content control.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let body: Body = document.sections[0].body;
+     * for (let i = body.items.count - 1; i >= 0; i--) {
+     *  let item = body.items[i];
+     *     if (item instanceof BlockContentControl) {
+     *         body.items.add(item.clone());
+     *     }
+     * }
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): BlockContentControl {
@@ -2245,22 +2253,8 @@ export class InlineContentControl extends ParagraphItem
             else if (item instanceof InlineContentControl) {
                 out.push({ type: 'feature', featureId: CONTENT_CONTROLS, value: item });
             }
-            else if (item instanceof FeatureInlineParagraphItem) {
-                out.push({
-                    type: 'feature',
-                    featureId: item.featureId,
-                    value: item.value
-                });
-            }
             else if (item instanceof OpaqueParagraphItem) {
                 out.push({ type: 'opaque', xml: item.xml });
-            }
-            else if (item instanceof FeatureRunParagraphItem) {
-                out.push({
-                    type: 'feature',
-                    featureId: item.featureId,
-                    value: item.value
-                });
             }
             else if (typeof (item as { toOpenXml?: () => OpenXmlElement }).toOpenXml === 'function') {
                 out.push({ type: 'opaque', xml: (item as unknown as { toOpenXml: () => OpenXmlElement }).toOpenXml() });
@@ -2318,6 +2312,7 @@ export class InlineContentControl extends ParagraphItem
             }
         }
     }
+
 
     /**
      *  @private
@@ -2387,13 +2382,18 @@ export class InlineContentControl extends ParagraphItem
     }
 
     /**
-     * Create an independent copy of this inline content control.
-     * Properties, formatting, and content items are cloned.
-     *
-     * All paragraph items are recursively cloned; properties are copied independently.
-     * The cloned control is detached and ready for attachment or import.
+     * Creates the duplicate copy of this inline content control.
      *
      * @returns {InlineContentControl} Cloned inline content control.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let control: InlineContentControl = paragraph.appendInlineContentControl(ContentControlType.Text);
+     * let clonedInlineContentControl: InlineContentControl = control.clone();
+     * paragraph.items.add(clonedInlineContentControl);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): InlineContentControl {
@@ -2403,34 +2403,7 @@ export class InlineContentControl extends ParagraphItem
         // Clone all paragraph items recursively
         const clonedItems: ParagraphItem[] = [];
         for (const item of this.paragraphItemsInstance) {
-            // TextRange cloning is straightforward
-            if (item instanceof TextRange) {
-                clonedItems.push(item.clone());
-                continue;
-            }
-
-            // Recursively clone nested InlineContentControl
-            if (item instanceof InlineContentControl) {
-                clonedItems.push(item.clone());
-                continue;
-            }
-
-            // For feature items, try to clone the wrapped value if it's a ContentControl
-            if (item instanceof FeatureInlineParagraphItem) {
-                const featureValue: FeatureInline = item.value;
-                if (featureValue instanceof InlineContentControl) {
-                    clonedItems.push(new FeatureInlineParagraphItem(item.featureId, featureValue.clone()));
-                    continue;
-                }
-                // Other feature items (Picture, Field, etc.) are preserved as-is for now
-                // They will be fully cloned in future sessions
-                clonedItems.push(item);
-                continue;
-            }
-
-            // For all other item types (Break, Symbol, Tab, OpaqueParagraphItem, etc.),
-            // preserve as-is. These are either simple value types or unmodeled content.
-            clonedItems.push(item);
+            clonedItems.push(item.clone());
         }
 
         // Create new control with cloned properties and items
@@ -2455,9 +2428,7 @@ function bagsToParagraphItems(inlines: ReadonlyArray<ContentControlInlineItem>):
             continue;
         }
         if (inline.type === 'feature') {
-            items.push(isDirectInlineFeatureItem(inline.value)
-                ? inline.value
-                : new FeatureInlineParagraphItem(inline.featureId, inline.value));
+            items.push(inline.value);
             continue;
         }
         items.push(new OpaqueParagraphItem(inline.xml));

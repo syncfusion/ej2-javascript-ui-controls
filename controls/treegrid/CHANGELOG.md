@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### Tree Grid
+
+#### Bug Fixes
+
+- `#FB76684` - Resolved a script error that occurred during TreeGrid destruction.
+
 ## 35.2.15 (2026-12-01)
 
 ### Tree Grid

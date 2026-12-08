@@ -370,8 +370,10 @@ export class LinkAnnotation {
                     if (childElement.tagName === 'A') {
                         if (isAdd) {
                             childElement.classList.add('e-pv-onselection');
+                            childElement.style.pointerEvents = 'none';
                         } else {
                             childElement.classList.remove('e-pv-onselection');
+                            childElement.style.pointerEvents = '';
                         }
                     }
                 }
@@ -388,8 +390,10 @@ export class LinkAnnotation {
     public modifyZindexForHyperlink(element: HTMLElement, isAdd: boolean): void {
         if (isAdd) {
             element.classList.add('e-pv-onselection');
+            element.style.pointerEvents = 'none';
         } else {
             element.classList.remove('e-pv-onselection');
+            element.style.pointerEvents = '';
         }
     }
     /**

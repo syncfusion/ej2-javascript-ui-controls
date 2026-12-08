@@ -1426,7 +1426,7 @@ export class Toolbar {
             if (isNullOrUndefined(this.pdfViewer.toolbarSettings.annotationToolbarItems)) {
                 this.pdfViewer.toolbarSettings.annotationToolbarItems = ['HighlightTool', 'UnderlineTool', 'StrikethroughTool', 'SquigglyTool',
                     'ColorEditTool', 'OpacityEditTool', 'AnnotationDeleteTool', 'StampAnnotationTool', 'HandWrittenSignatureTool',
-                    'InkAnnotationTool', 'InkEraserTool', 'FreehandHighlightTool', 'ShapeTool', 'CalibrateTool', 'BorderStyleAnnotationTool', 'StrokeColorEditTool', 'ThicknessEditTool',
+                    'InkAnnotationTool', 'InkEraserTool', 'FreehandHighlightTool', 'LinkTool', 'StartArrowAnnotationTool', 'ShapeTool', 'CalibrateTool', 'BorderStyleAnnotationTool', 'StrokeColorEditTool', 'ThicknessEditTool',
                     'FreeTextAnnotationTool', 'CalloutAnnotationTool', 'FontFamilyAnnotationTool', 'FontSizeAnnotationTool', 'FontStylesAnnotationTool',
                     'FontAlignAnnotationTool', 'FontColorAnnotationTool', 'CommentPanelTool'];
             }

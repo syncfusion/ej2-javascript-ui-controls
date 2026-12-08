@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## 35.2.17 (2026-12-08)
+
+### PDF Viewer
+
+#### Bug Fixes
+
+- `#I894083` - Resolved an issue where hyperlink text could not be selected during text selection.
+
+#### Breaking Changes
+
+- `#I891355` - The Signature and Initial field indicators are now automatically hidden once a value is entered into the field. Previously, the indicators remained visible even after the field was completed. This behavior has been updated to improve the visibility and readability of the entered signature or initials, especially in compact form fields.
+
 ## 35.2.15 (2026-12-01)
 
 ### PDF Viewer

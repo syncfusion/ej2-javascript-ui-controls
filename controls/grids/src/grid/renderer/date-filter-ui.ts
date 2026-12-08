@@ -56,7 +56,8 @@ export class DateFilterUI implements IFilterMUI {
     }
 
     public create(args: IFilterCreate): void {
-        const format: string = getCustomDateFormat(args.column.format, args.column.type);
+        const format: string = getCustomDateFormat(args.column.format, args.column.type) ||
+            (!this.parent['isFromGantt'] ? (args.column.format as string) : null);
         this.dialogObj = args.dialogObj;
         this.dlgElement = getFilterDlgElement(args.dialogObj, args.target);
         this.inputElem = this.parent.createElement('input', { className: 'e-flmenu-input', id: 'dateui-' + args.column.uid });

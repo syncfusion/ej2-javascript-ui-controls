@@ -211,25 +211,38 @@ export class Section {
     }
 
     /**
-     * Create an independent copy of this section.
-     * Body content, headers, footers, and page setup are all cloned.
-     *
-     * The cloned section is detached and has no document owner until attached to a document.
-     * Its body, headers, and footers are owned by the cloned section.
+     * Creates the duplicate copy of this section.
      *
      * @returns {Section} Cloned section.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let section: Section = document.sections[0];
+     * let clonedSection: Section = section.clone();
+     * document.sections.add(clonedSection);
+     * document.save('Result.docx');
+     * ```
      * @public
      */
     clone(): Section {
-        const clonedBody: Body = this.bodyInstance.clone();
+        return this.cloneWithBlocks(this.bodyInstance.clone().listBlocks());
+    }
 
+    /**
+     * Clones this section's page setup, headers and footers around the given body content.
+     *
+     * @param {ReadonlyArray<BlockContent>} blocks - The body content of the new section; ownership moves to it.
+     * @returns {Section} The detached section.
+     * @private
+     */
+    cloneWithBlocks(blocks: ReadonlyArray<BlockContent>): Section {
         let clonedPageSetup: SectionPropertiesModel | undefined;
         if (this.pageSetupModel !== undefined && pageSetupCloneHook() !== undefined) {
             clonedPageSetup = pageSetupCloneHook()(this.pageSetupModel);
         }
 
         // The constructor takes ownership of the cloned body's items.
-        const cloned: Section = new Section(undefined, clonedBody.listBlocks(), clonedPageSetup);
+        const cloned: Section = new Section(undefined, blocks, clonedPageSetup);
         cloned.headersFootersInstance.cloneFrom(this.headersFootersInstance, cloned);
         cloned.cloneSourceDocument = this.document;
         return cloned;

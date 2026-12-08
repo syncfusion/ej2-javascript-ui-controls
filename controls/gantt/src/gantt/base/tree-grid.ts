@@ -109,6 +109,9 @@ export class GanttTreeGrid {
         this.parent.treeGrid.locale = this.parent.locale;
         this.parent.treeGrid.loadChildOnDemand = this.parent.loadChildOnDemand;
         this.parent.treeGrid['isFromGantt'] = true;
+        if (this.parent.treeGrid.grid) {
+            this.parent.treeGrid.grid['isFromGantt'] = true;
+        }
         this.parent.treeGrid.parentIdMapping = this.parent.taskFields.parentID;
         if (this.parent.taskFields.parentID) {
             this.parent.treeGrid.idMapping = this.parent.taskFields.id;

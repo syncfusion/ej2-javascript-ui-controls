@@ -1176,6 +1176,24 @@ export class TableStyle extends Style implements CharacterFormatHost, ParagraphF
     }
 
     /**
+     * Creates a detached, independent copy of this table style, including its
+     * table, row, cell and conditional formatting.
+     *
+     * @returns {TableStyle} The copy; it is not bound to any document host.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let style: TableStyle = document.styles.addTableStyle('MyTableStyle');
+     * let clonedStyle: TableStyle = style.clone();
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    clone(): TableStyle {
+        return new TableStyle(this.toDocxStyle());
+    }
+
+    /**
      *  @private
      *
      * @param {TableStyleHost} host - The host.

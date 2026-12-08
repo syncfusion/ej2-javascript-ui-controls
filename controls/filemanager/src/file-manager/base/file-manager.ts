@@ -73,6 +73,8 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     public virtualizationModule: Virtualization;
     /** @hidden */
     public webmcpfilemanagerModule: WebMcpFileManager;
+    /** @hidden */
+    public webMcpConfirmSettle: ((value: boolean) => void) | null = null;
 
 
     /* Internal variables */
